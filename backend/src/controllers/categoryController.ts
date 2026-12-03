@@ -1,78 +1,63 @@
-import { Request, Response, NextFunction } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { Request, Response } from 'express';
+import { prisma } from '../lib/prisma';
 import { ApiError } from '../core/ApiError';
 import { ApiResponse } from '../core/ApiResponse';
+import { asyncHandler } from '../core/asyncHandler';
 
-const prisma = new PrismaClient();
+export const getCategories = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const categories = await prisma.category.findMany({
+    where: { businessId },
+    orderBy: { name: 'asc' },
+    include: {
+      _count: { select: { products: true } },
+    },
+  });
 
-export const createCategory = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const businessId = req.businessMembership.businessId;
-    const { name, description, status } = req.body;
+  return ApiResponse.success(res, categories);
+});
 
-    const existing = await prisma.category.findUnique({
-      where: { businessId_name: { businessId, name } },
-    });
+export const createCategory = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const { name, description } = req.body;
 
-    if (existing) {
-      throw ApiError.badRequest('Category with this name already exists');
-    }
+  const category = await prisma.category.create({
+    data: {
+      businessId,
+      name: name.trim(),
+      description: description?.trim() || null,
+    },
+  });
 
-    const category = await prisma.category.create({
-      data: { businessId, name, description, status },
-    });
+  return ApiResponse.created(res, category, 'Category created');
+});
 
-    return ApiResponse.success(res, category, 'Category created successfully', 201);
-  } catch (error) {
-    next(error);
-  }
-};
+export const updateCategory = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const { id } = req.params;
 
-export const getCategories = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const businessId = req.businessMembership.businessId;
-    
-    const categories = await prisma.category.findMany({
-      where: { businessId },
-      orderBy: { name: 'asc' },
-    });
+  const existing = await prisma.category.findFirst({ where: { id, businessId } });
+  if (!existing) throw ApiError.notFound('Category not found');
 
-    return ApiResponse.success(res, categories);
-  } catch (error) {
-    next(error);
-  }
-};
+  const updated = await prisma.category.update({
+    where: { id },
+    data: {
+      ...(req.body.name !== undefined && { name: req.body.name.trim() }),
+      ...(req.body.description !== undefined && { description: req.body.description }),
+      ...(req.body.status !== undefined && { status: req.body.status }),
+    },
+  });
 
-export const updateCategory = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const businessId = req.businessMembership.businessId;
-    const { id } = req.params;
-    const { name, description, status } = req.body;
+  return ApiResponse.success(res, updated, 'Category updated');
+});
 
-    const existing = await prisma.category.findFirst({
-      where: { id, businessId },
-    });
+export const deleteCategory = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const { id } = req.params;
 
-    if (!existing) {
-      throw ApiError.notFound('Category not found');
-    }
+  const existing = await prisma.category.findFirst({ where: { id, businessId } });
+  if (!existing) throw ApiError.notFound('Category not found');
 
-    if (name && name !== existing.name) {
-      const duplicate = await prisma.category.findUnique({
-        where: { businessId_name: { businessId, name } },
-      });
-      if (duplicate) {
-        throw ApiError.badRequest('Category with this name already exists');
-      }
-    }
-
-    const updated = await prisma.category.update({
-      where: { id },
-      data: { name, description, status },
-    });
-
-    return ApiResponse.success(res, updated, 'Category updated successfully');
-  } catch (error) {
-    next(error);
-  }
-};
+  await prisma.category.delete({ where: { id } });
+  return ApiResponse.success(res, { id }, 'Category deleted');
+});

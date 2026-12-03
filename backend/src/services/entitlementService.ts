@@ -1,7 +1,5 @@
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../lib/prisma';
 import { ApiError } from '../core/ApiError';
-
-const prisma = new PrismaClient();
 
 export interface SubscriptionInfo {
   planCode: string;
@@ -21,30 +19,28 @@ export interface SubscriptionInfo {
 }
 
 export const getActiveSubscription = async (businessId: string) => {
-  const subscription = await prisma.subscription.findFirst({
+  return prisma.subscription.findFirst({
     where: { businessId },
     include: { plan: true },
     orderBy: { createdAt: 'desc' },
   });
-  return subscription;
 };
 
 export const getSubscriptionInfo = async (businessId: string): Promise<SubscriptionInfo> => {
-  const subscription = await getActiveSubscription(businessId);
+  const [subscription, freePlan, productCount] = await Promise.all([
+    getActiveSubscription(businessId),
+    prisma.plan.findUnique({ where: { code: 'FREE' } }),
+    prisma.product.count({ where: { businessId, status: 'ACTIVE' } }),
+  ]);
 
-  const freePlan = await prisma.plan.findUnique({ where: { code: 'FREE' } });
   const defaultPlan = freePlan || {
     code: 'FREE',
     name: 'Free Plan',
-    productLimit: 10,
+    productLimit: 100,
     price: 0 as any,
     currency: 'LKR',
     billingDays: null,
   };
-
-  const productCount = await prisma.product.count({
-    where: { businessId, status: 'ACTIVE' },
-  });
 
   if (!subscription) {
     return {
@@ -65,47 +61,45 @@ export const getSubscriptionInfo = async (businessId: string): Promise<Subscript
     };
   }
 
-  // Check if subscription is expired by time (server-authoritative)
   const now = new Date();
   const isExpired =
     subscription.plan.code !== 'FREE' &&
     subscription.expiresAt !== null &&
     now >= subscription.expiresAt;
 
-  // If subscription should be expired but DB still says ACTIVE, update it
   if (isExpired && subscription.status === 'ACTIVE') {
-    await prisma.subscription.update({
-      where: { id: subscription.id },
-      data: { status: 'EXPIRED' },
-    });
-    await prisma.subscriptionEvent.create({
-      data: {
-        subscriptionId: subscription.id,
-        businessId,
-        eventType: 'PRO_EXPIRED',
-        metadata: { autoExpiredAt: now },
-      },
-    });
+    await prisma.$transaction([
+      prisma.subscription.update({
+        where: { id: subscription.id },
+        data: { status: 'EXPIRED' },
+      }),
+      prisma.subscriptionEvent.create({
+        data: {
+          subscriptionId: subscription.id,
+          businessId,
+          eventType: 'PRO_EXPIRED',
+          metadata: { autoExpiredAt: now.toISOString() },
+        },
+      }),
+    ]);
     subscription.status = 'EXPIRED';
   }
 
   const effectiveStatus = isExpired ? 'EXPIRED' : subscription.status;
   const effectivePlan = isExpired ? defaultPlan : subscription.plan;
-  const effectiveProductLimit = isExpired
-    ? defaultPlan.productLimit
-    : subscription.plan.productLimit;
+  const effectiveLimit = effectivePlan.productLimit;
 
   return {
     planCode: effectivePlan.code,
     planName: effectivePlan.name,
     status: effectiveStatus,
-    productLimit: effectiveProductLimit,
+    productLimit: effectiveLimit,
     productCount,
-    remaining: Math.max(0, effectiveProductLimit - productCount),
+    remaining: Math.max(0, effectiveLimit - productCount),
     startsAt: subscription.startsAt,
     expiresAt: subscription.expiresAt,
     isExpired,
-    isPro: effectivePlan.code === 'PRO' && !isExpired,
+    isPro: effectivePlan.code === 'PRO' && !isExpired && effectiveStatus === 'ACTIVE',
     isFree: effectivePlan.code === 'FREE' || isExpired,
     price: Number(subscription.plan.price),
     currency: subscription.plan.currency,
@@ -115,17 +109,12 @@ export const getSubscriptionInfo = async (businessId: string): Promise<Subscript
 
 export const checkProductLimit = async (businessId: string): Promise<void> => {
   const info = await getSubscriptionInfo(businessId);
-
   if (info.productCount >= info.productLimit) {
     throw new ApiError(
       403,
-      'Product limit reached for your current plan. Please upgrade to add more products.',
+      `Product limit reached (${info.productCount}/${info.productLimit}) on ${info.planName}. Upgrade to Pro for expanded capacity.`,
       'PLAN_LIMIT_REACHED',
-      {
-        current: info.productCount,
-        limit: info.productLimit,
-        plan: info.planCode,
-      }
+      { current: info.productCount, limit: info.productLimit, plan: info.planCode }
     );
   }
 };

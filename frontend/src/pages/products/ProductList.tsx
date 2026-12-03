@@ -1,91 +1,64 @@
 import { useState, useEffect, useRef } from 'react';
-import { Card, CardContent } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Select } from '../../components/ui/Select';
 import { Badge } from '../../components/ui/Badge';
+import { PageHeader, StatCard } from '../../components/ui/PageHeader';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/Table';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { LoadingState } from '../../components/ui/LoadingState';
 import { formatLKR } from '../../utils/currency';
 import { apiClient } from '../../api/client';
-import { Plus, Search, Edit, Power, PowerOff, Package, ChevronDown } from 'lucide-react';
+import { Plus, Search, Edit, Power, PowerOff, Package, ArrowLeftRight, TrendingUp, AlertTriangle, Clock } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { ProductFormModal } from './ProductFormModal';
 import { Modal } from '../../components/ui/Modal';
-import { ArrowLeftRight } from 'lucide-react';
 import { useSubscription } from '../../state/SubscriptionContext';
-import { db } from '../../db/offlineDb';
-import { seedDemoDataToDexie, DEMO_PRODUCTS } from '../../utils/offlineDemoSeed';
-
-interface Product {
-  id: string;
-  name: string;
-  sku: string | null;
-  barcode: string | null;
-  sellingPrice: number;
-  stockQuantity: number;
-  lowStockThreshold: number;
-  status: 'ACTIVE' | 'INACTIVE';
-  category?: { name: string };
-}
 
 export const ProductList = () => {
-  const [products, setProducts] = useState<Product[]>([]);
+  const [products, setProducts] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
-  const [expiryFilter, setExpiryFilter] = useState(new URLSearchParams(window.location.search).get('filter') === 'expiring' ? 'EXPIRING' : '');
+  const [expiryFilter, setExpiryFilter] = useState(
+    new URLSearchParams(window.location.search).get('filter') === 'expiring' ? 'EXPIRING' : ''
+  );
   const [stockValue, setStockValue] = useState<any>(null);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
-  
-  const [isFormOpen, setIsFormOpen] = useState(false);
-  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
 
-  const [stockProduct, setStockProduct] = useState<Product | null>(null);
+  const [isFormOpen, setIsFormOpen] = useState(false);
+  const [selectedProduct, setSelectedProduct] = useState<any | null>(null);
+  const [stockProduct, setStockProduct] = useState<any | null>(null);
   const [stockDelta, setStockDelta] = useState('');
   const [stockReason, setStockReason] = useState('Stock count correction');
-  const { subscription, refresh: refreshSub } = useSubscription();
-
+  const { refresh: refreshSub } = useSubscription();
   const isFirstMount = useRef(true);
 
   const fetchProducts = async (pageToFetch = page) => {
     setIsLoading(true);
     try {
-      const res = await apiClient.get('/products', {
-        params: { 
-          page: pageToFetch, 
-          limit: 10, 
-          search: search.trim() || undefined, 
-          status: statusFilter || undefined, 
-          expiryStatus: expiryFilter || undefined 
-        }
-      });
-      setProducts(res.data.products);
-      setTotalPages(res.data.pagination.totalPages);
-    } catch (error: any) {
-      // Resilient fallback to offline IndexedDB products or in-memory demo products
-      try {
-        let offline = await db.products.toArray();
-        if (offline.length === 0) {
-          await seedDemoDataToDexie();
-          offline = await db.products.toArray();
-        }
-        if (offline.length > 0) {
-          setProducts(offline as any);
-          setTotalPages(1);
-          return;
-        }
-      } catch {}
-      setProducts(DEMO_PRODUCTS as any);
-      setTotalPages(1);
+      const [pRes, vRes] = await Promise.all([
+        apiClient.get('/products', {
+          params: {
+            page: pageToFetch,
+            limit: 15,
+            search: search.trim() || undefined,
+            status: statusFilter || undefined,
+            expiryStatus: expiryFilter || undefined,
+          },
+        }),
+        apiClient.get('/products/stock-value').catch(() => ({ data: null })),
+      ]);
+      setProducts(pRes.data?.products || []);
+      setTotalPages(pRes.data?.pagination?.totalPages || 1);
+      if (vRes.data) setStockValue(vRes.data);
+    } catch {
+      toast.error('Failed to load products');
     } finally {
       setIsLoading(false);
     }
   };
-
-  useEffect(() => { apiClient.get('/products/stock-value').then((r:any)=>setStockValue(r.data)).catch(()=>{}); }, []);
 
   useEffect(() => {
     if (isFirstMount.current) {
@@ -93,12 +66,9 @@ export const ProductList = () => {
       return;
     }
     const timer = setTimeout(() => {
-      if (page !== 1) {
-        setPage(1);
-      } else {
-        fetchProducts(1);
-      }
-    }, 300);
+      if (page !== 1) setPage(1);
+      else fetchProducts(1);
+    }, 250);
     return () => clearTimeout(timer);
   }, [search, statusFilter, expiryFilter]);
 
@@ -110,216 +80,212 @@ export const ProductList = () => {
     const newStatus = currentStatus === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
     try {
       await apiClient.patch(`/products/${id}/status`, { status: newStatus });
-      toast.success(`Product marked as ${newStatus}`);
+      toast.success(`Product marked ${newStatus}`);
       fetchProducts();
-    } catch (error: any) {
-      toast.error(error.message || 'Failed to update status');
+      refreshSub();
+    } catch (err: any) {
+      toast.error(err.message || 'Status update failed');
     }
   };
 
-  const handleAdd = () => {
-    setSelectedProduct(null);
-    setIsFormOpen(true);
+  const handleAdjustStock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!stockProduct) return;
+    const delta = Number(stockDelta);
+    if (!Number.isFinite(delta) || delta === 0) return toast.error('Enter a non-zero quantity change');
+    try {
+      await apiClient.post(`/products/${stockProduct.id}/adjust-stock`, {
+        quantity: delta,
+        type: delta > 0 ? 'ADJUSTMENT' : 'DAMAGE',
+        note: stockReason,
+      });
+      toast.success('Stock updated');
+      setStockProduct(null);
+      setStockDelta('');
+      fetchProducts();
+    } catch (err: any) {
+      toast.error(err.message || 'Adjustment failed');
+    }
   };
 
-  const handleEdit = (product: Product) => {
-    setSelectedProduct(product);
-    setIsFormOpen(true);
-  };
-
-  const saveStockAdjustment = async (e: React.FormEvent) => { e.preventDefault(); if(!stockProduct) return; try { await apiClient.post(`/products/${stockProduct.id}/adjust-stock`, { quantity:Number(stockDelta), reason:stockReason }); toast.success('Stock adjusted'); setStockProduct(null); setStockDelta(''); fetchProducts(); } catch(error:any) { toast.error(error.message||'Stock adjustment failed'); } };
-
-  const onSaveSuccess = () => {
-    setIsFormOpen(false);
-    fetchProducts();
-    refreshSub();
+  const isExpiringSoon = (expiryDate?: string) => {
+    if (!expiryDate) return false;
+    const diff = new Date(expiryDate).getTime() - Date.now();
+    return diff <= 30 * 86400_000;
   };
 
   return (
-    <div className="space-y-6">
-      {stockValue && <div className="grid grid-cols-1 sm:grid-cols-3 gap-3"><Card><CardContent className="p-4"><p className="text-xs text-gray-500">Stock units</p><b>{Number(stockValue.units).toLocaleString("en-LK")}</b></CardContent></Card><Card><CardContent className="p-4"><p className="text-xs text-gray-500">Stock cost value</p><b>{formatLKR(stockValue.costValue)}</b></CardContent></Card><Card><CardContent className="p-4"><p className="text-xs text-gray-500">Retail value</p><b>{formatLKR(stockValue.retailValue)}</b></CardContent></Card></div>}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-gray-900 tracking-tight">Products</h2>
-          <p className="text-gray-500 text-sm mt-1">Manage your inventory, prices, and stock.</p>
-        </div>
-        <div className="flex items-center gap-3">
-          <div className="relative">
-            <select 
-              value={expiryFilter} 
-              onChange={e=>setExpiryFilter(e.target.value)} 
-              style={{ WebkitAppearance: 'none', MozAppearance: 'none', appearance: 'none', backgroundImage: 'none' }}
-              className="appearance-none border border-gray-300 rounded-lg px-3 py-2 pr-8 text-sm font-medium text-gray-700 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-2xs"
-            >
-              <option value="">All expiry dates</option>
-              <option value="EXPIRING">Expiring in 30 days</option>
-              <option value="EXPIRED">Expired</option>
-            </select>
-            <div className="absolute inset-y-0 right-0 flex items-center pr-2.5 pointer-events-none text-gray-400">
-              <ChevronDown size={14} />
-            </div>
+    <div className="space-y-5 pb-10">
+      <ProductFormModal
+        isOpen={isFormOpen}
+        onClose={() => setIsFormOpen(false)}
+        productToEdit={selectedProduct}
+        onSuccess={() => {
+          fetchProducts();
+          refreshSub();
+        }}
+      />
+
+      <Modal isOpen={!!stockProduct} onClose={() => setStockProduct(null)} title={`Adjust Stock: ${stockProduct?.name || ''}`} maxWidth="sm">
+        <form onSubmit={handleAdjustStock} className="space-y-4">
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs flex justify-between">
+            <span className="text-slate-500">Current Stock</span>
+            <strong className="text-slate-900">{stockProduct?.stockQuantity} {stockProduct?.unit}</strong>
           </div>
-          {subscription && (
-            <div className="flex items-center gap-2 text-sm">
-              <span className={`font-medium ${
-                subscription.productCount >= subscription.productLimit ? 'text-red-600' : 'text-gray-600'
-              }`}>
-                {subscription.productCount} / {subscription.productLimit} products
-              </span>
-              {subscription.productCount >= subscription.productLimit && (
-                <span className="text-xs text-red-500 bg-red-50 px-2 py-0.5 rounded-full border border-red-200">
-                  Limit reached
-                </span>
-              )}
-            </div>
-          )}
-          <Button onClick={handleAdd} leftIcon={<Plus size={16} />}>
-            Add Product
+          <Input
+            label="Adjustment Delta (+/-)"
+            type="number"
+            step="any"
+            placeholder="e.g. 20 or -5"
+            value={stockDelta}
+            onChange={(e) => setStockDelta(e.target.value)}
+            required
+          />
+          <Input
+            label="Reason / Note"
+            value={stockReason}
+            onChange={(e) => setStockReason(e.target.value)}
+          />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" type="button" onClick={() => setStockProduct(null)}>Cancel</Button>
+            <Button type="submit">Apply Adjustment</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <PageHeader
+        title="Products & Inventory"
+        subtitle="Manage retail SKUs, barcodes, pricing, weights & expiry dates"
+        actions={
+          <Button
+            variant="success"
+            size="sm"
+            onClick={() => {
+              setSelectedProduct(null);
+              setIsFormOpen(true);
+            }}
+          >
+            <Plus size={15} /> Add Product
           </Button>
+        }
+      />
+
+      {stockValue && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <StatCard label="Total SKUs" value={stockValue.totalProducts} sublabel="Active catalog items" icon={<Package size={18} />} tone="navy" />
+          <StatCard label="Retail Stock Value" value={formatLKR(stockValue.totalRetailValue)} sublabel={`Cost: ${formatLKR(stockValue.totalCostValue)}`} icon={<TrendingUp size={18} />} tone="emerald" />
+          <StatCard label="Low / Out of Stock" value={`${stockValue.lowStockCount} / ${stockValue.outOfStockCount}`} sublabel="Low / Zero inventory" icon={<AlertTriangle size={18} />} tone="rose" />
+          <StatCard label="Expiring (30d)" value={stockValue.expiringSoonCount} sublabel="Requires rotation" icon={<Clock size={18} />} tone="amber" />
         </div>
+      )}
+
+      <div className="bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs grid grid-cols-1 md:grid-cols-4 gap-3">
+        <div className="md:col-span-2">
+          <Input placeholder="Search product, barcode, or SKU..." leftIcon={<Search size={16} />} value={search} onChange={(e) => setSearch(e.target.value)} />
+        </div>
+        <Select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          options={[
+            { value: '', label: 'All Statuses' },
+            { value: 'ACTIVE', label: 'Active Only' },
+            { value: 'INACTIVE', label: 'Inactive Only' },
+          ]}
+        />
+        <Select
+          value={expiryFilter}
+          onChange={(e) => setExpiryFilter(e.target.value)}
+          options={[
+            { value: '', label: 'All Expiry Dates' },
+            { value: 'EXPIRING', label: 'Expiring Within 30 Days' },
+            { value: 'EXPIRED', label: 'Already Expired' },
+          ]}
+        />
       </div>
 
-      <Card>
-        <CardContent className="p-0">
-          <div className="p-4 border-b border-gray-200 flex flex-col sm:flex-row gap-4 items-center bg-gray-50/50 rounded-t-lg">
-            <div className="w-full sm:w-96 relative">
-              <Input 
-                placeholder="Search name, SKU, barcode..." 
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                leftIcon={<Search size={16} />}
-              />
-            </div>
-            <div className="w-full sm:w-48">
-              <Select 
-                options={[
-                  { value: '', label: 'All Statuses' },
-                  { value: 'ACTIVE', label: 'Active Only' },
-                  { value: 'INACTIVE', label: 'Inactive Only' },
-                ]}
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-              />
-            </div>
-          </div>
-
-          {isLoading ? (
-            <LoadingState />
-          ) : products.length === 0 ? (
-            <EmptyState 
-              icon={Package} 
-              title="No products found" 
-              description={search ? "Try adjusting your search or filters." : "Get started by adding your first product."}
-              actionLabel={search ? undefined : "Add Product"}
-              onAction={handleAdd}
-            />
-          ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Product</TableHead>
-                    <TableHead>SKU / Barcode</TableHead>
-                    <TableHead>Price</TableHead>
-                    <TableHead>Stock</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
+      {isLoading ? (
+        <LoadingState text="Loading inventory catalog..." />
+      ) : products.length === 0 ? (
+        <EmptyState
+          icon={Package}
+          title="No products match filters"
+          description="Add a new retail product or clear your search filters."
+          actionLabel="Add Product"
+          onAction={() => {
+            setSelectedProduct(null);
+            setIsFormOpen(true);
+          }}
+        />
+      ) : (
+        <>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Product</TableHead>
+                <TableHead>Barcode / SKU</TableHead>
+                <TableHead>Category</TableHead>
+                <TableHead className="text-right">Price</TableHead>
+                <TableHead className="text-right">Stock</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead className="text-right">Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {products.map((p) => {
+                const qty = Number(p.stockQuantity || 0);
+                const threshold = Number(p.lowStockThreshold || 5);
+                return (
+                  <TableRow key={p.id}>
+                    <TableCell>
+                      <div className="font-bold text-slate-900">{p.name}</div>
+                      <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                        {p.company && <span>{p.company}</span>}
+                        {p.expiryDate && (
+                          <span className={isExpiringSoon(p.expiryDate) ? 'text-amber-700 font-bold' : ''}>
+                            • Exp: {new Date(p.expiryDate).toLocaleDateString()}
+                          </span>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell className="font-mono text-xs text-slate-600">{p.barcode || p.sku || '—'}</TableCell>
+                    <TableCell className="text-xs font-semibold text-slate-600">{p.category?.name || 'General'}</TableCell>
+                    <TableCell className="text-right font-black tabular-nums">{formatLKR(p.sellingPrice)}</TableCell>
+                    <TableCell className="text-right">
+                      <Badge variant={qty <= 0 ? 'danger' : qty <= threshold ? 'warning' : 'success'}>
+                        {qty} {p.unit}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={p.status === 'ACTIVE' ? 'success' : 'default'}>{p.status}</Badge>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <div className="inline-flex items-center gap-1">
+                        <Button variant="ghost" size="xs" title="Adjust Stock" onClick={() => { setStockProduct(p); setStockDelta(''); }}>
+                          <ArrowLeftRight size={14} />
+                        </Button>
+                        <Button variant="ghost" size="xs" title="Edit Product" onClick={() => { setSelectedProduct(p); setIsFormOpen(true); }}>
+                          <Edit size={14} />
+                        </Button>
+                        <Button variant="ghost" size="xs" title="Toggle Active" onClick={() => toggleStatus(p.id, p.status)}>
+                          {p.status === 'ACTIVE' ? <PowerOff size={14} className="text-amber-600" /> : <Power size={14} className="text-emerald-600" />}
+                        </Button>
+                      </div>
+                    </TableCell>
                   </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {products.map((product) => {
-                    const isLowStock = product.stockQuantity <= product.lowStockThreshold;
-                    const isOutOfStock = product.stockQuantity <= 0;
-                    
-                    return (
-                      <TableRow key={product.id}>
-                        <TableCell>
-                          <p className="font-medium text-gray-900">{product.name}</p>
-                          <p className="text-xs text-gray-500">{product.category?.name || 'Uncategorized'}</p>
-                        </TableCell>
-                        <TableCell>
-                          <div className="text-sm">
-                            {product.sku && <span className="text-gray-900">SKU: {product.sku}</span>}
-                            {product.sku && product.barcode && <br/>}
-                            {product.barcode && <span className="text-gray-500">BC: {product.barcode}</span>}
-                            {!product.sku && !product.barcode && <span className="text-gray-400">-</span>}
-                          </div>
-                        </TableCell>
-                        <TableCell className="font-medium text-gray-900">
-                          {formatLKR(product.sellingPrice)}
-                        </TableCell>
-                        <TableCell>
-                          <Badge 
-                            variant={isOutOfStock ? 'danger' : isLowStock ? 'warning' : 'success'}
-                          >
-                            {Number(product.stockQuantity)}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant={product.status === 'ACTIVE' ? 'success' : 'neutral'}>
-                            {product.status}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <div className="flex justify-end gap-2">
-                            <button onClick={() => {setStockProduct(product);setStockDelta('');}} className="p-1.5 text-gray-500 hover:text-emerald-600 hover:bg-emerald-50 rounded" title="Adjust stock"><ArrowLeftRight size={16}/></button>
-                            <button 
-                              onClick={() => handleEdit(product)}
-                              className="p-1.5 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded transition-colors"
-                              title="Edit"
-                            >
-                              <Edit size={16} />
-                            </button>
-                            <button 
-                              onClick={() => toggleStatus(product.id, product.status)}
-                              className={`p-1.5 rounded transition-colors ${
-                                product.status === 'ACTIVE' 
-                                  ? 'text-gray-500 hover:text-red-600 hover:bg-red-50' 
-                                  : 'text-gray-400 hover:text-green-600 hover:bg-green-50'
-                              }`}
-                              title={product.status === 'ACTIVE' ? 'Deactivate' : 'Reactivate'}
-                            >
-                              {product.status === 'ACTIVE' ? <PowerOff size={16} /> : <Power size={16} />}
-                            </button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
+                );
+              })}
+            </TableBody>
+          </Table>
+
+          {totalPages > 1 && (
+            <div className="flex justify-end items-center gap-2">
+              <Button variant="secondary" size="xs" disabled={page <= 1} onClick={() => setPage((v) => v - 1)}>Prev</Button>
+              <span className="text-xs font-bold text-slate-600">Page {page} / {totalPages}</span>
+              <Button variant="secondary" size="xs" disabled={page >= totalPages} onClick={() => setPage((v) => v + 1)}>Next</Button>
             </div>
           )}
-
-          {/* Pagination */}
-          {!isLoading && totalPages > 1 && (
-            <div className="p-4 border-t border-gray-100 flex items-center justify-between bg-white rounded-b-lg">
-              <span className="text-sm text-gray-500">Page {page} of {totalPages}</span>
-              <div className="flex gap-2">
-                <Button 
-                  variant="secondary" 
-                  size="sm" 
-                  onClick={() => setPage(p => Math.max(1, p - 1))}
-                  disabled={page === 1}
-                >
-                  Previous
-                </Button>
-                <Button 
-                  variant="secondary" 
-                  size="sm" 
-                  onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-                  disabled={page === totalPages}
-                >
-                  Next
-                </Button>
-              </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      <Modal isOpen={!!stockProduct} onClose={()=>setStockProduct(null)} title={`Adjust stock · ${stockProduct?.name||''}`}><form onSubmit={saveStockAdjustment} className="space-y-3"><p className="text-sm text-gray-500">Current stock: {Number(stockProduct?.stockQuantity||0)}</p><Input required type="number" step="0.001" value={stockDelta} onChange={e=>setStockDelta(e.target.value)} placeholder="Quantity (+ add / − remove)"/><Input required value={stockReason} onChange={e=>setStockReason(e.target.value)} placeholder="Reason"/><p className="text-xs text-gray-500">Positive adds stock; negative removes stock. An inventory ledger entry is created.</p><div className="flex justify-end gap-2"><Button variant="secondary" type="button" onClick={()=>setStockProduct(null)}>Cancel</Button><Button type="submit">Save adjustment</Button></div></form></Modal>
-      {isFormOpen && <ProductFormModal isOpen={isFormOpen} onClose={()=>setIsFormOpen(false)} productToEdit={selectedProduct} onSuccess={onSaveSuccess}/>}
+        </>
+      )}
     </div>
   );
 };

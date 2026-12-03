@@ -1,1 +1,10 @@
-import{Router}from'express';import{authenticate,requireBusinessAccess}from'../../middleware/auth';import{movements}from'../../controllers/inventoryController';const r=Router();r.use(authenticate,requireBusinessAccess());r.get('/movements',movements);export default r;
+import { Router } from 'express';
+import { authenticate, requireBusinessAccess } from '../../middleware/auth';
+import * as inventoryController from '../../controllers/inventoryController';
+
+const router = Router();
+router.use(authenticate, requireBusinessAccess(['OWNER', 'ADMIN', 'MANAGER']));
+
+router.get('/movements', inventoryController.getMovements);
+
+export default router;

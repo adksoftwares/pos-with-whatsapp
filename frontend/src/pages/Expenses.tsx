@@ -1,225 +1,147 @@
-import React, { useEffect, useState } from 'react';
-import { Plus, Wallet, Calendar, CreditCard } from 'lucide-react';
-import toast from 'react-hot-toast';
+import React, { useState, useEffect } from 'react';
+import { Wallet, Plus, Trash2 } from 'lucide-react';
 import { apiClient } from '../api/client';
-import { Card, CardContent } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
+import { Select } from '../components/ui/Select';
+import { Badge } from '../components/ui/Badge';
 import { Modal } from '../components/ui/Modal';
-import { LoadingState } from '../components/ui/LoadingState';
+import { PageHeader, StatCard } from '../components/ui/PageHeader';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/Table';
 import { EmptyState } from '../components/ui/EmptyState';
+import { LoadingState } from '../components/ui/LoadingState';
 import { formatLKR } from '../utils/currency';
-
-const expenseCategories = [
-  'Utilities (Electricity/Water)',
-  'Shop Rent',
-  'Staff Wages',
-  'Logistics & Transport',
-  'Packaging Materials',
-  'Repairs & Maintenance',
-  'Internet & Phone',
-  'Cleaning & Sanitization',
-  'Other Expenses'
-];
+import toast from 'react-hot-toast';
 
 export const Expenses: React.FC = () => {
   const [expenses, setExpenses] = useState<any[]>([]);
-  const [totalAmount, setTotalAmount] = useState(0);
-  const [isLoading, setIsLoading] = useState(true);
+  const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [category, setCategory] = useState(expenseCategories[0]);
-  const [description, setDescription] = useState('');
-  const [amount, setAmount] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState('CASH');
+  const [form, setForm] = useState({ category: 'Utilities', description: '', amount: '', paymentMethod: 'CASH' });
+  const [saving, setSaving] = useState(false);
 
-  const loadExpenses = async () => {
-    setIsLoading(true);
+  const load = async () => {
+    setLoading(true);
     try {
       const res = await apiClient.get('/expenses');
-      const data = res.data;
-      setExpenses(data?.expenses || []);
-      setTotalAmount(Number(data?.total || 0));
+      setExpenses(Array.isArray(res.data) ? res.data : []);
     } catch {
-      // Resilient fallback for offline / standalone mode
-      const fallbackExpenses = [
-        { id: 'exp-1', description: 'Monthly Electricity Bill (CEB)', category: 'Utilities (Electricity/Water)', amount: 7500, paymentMethod: 'BANK_TRANSFER', createdAt: new Date().toISOString() },
-        { id: 'exp-2', description: 'Shop Front Counter Sanitization & Supplies', category: 'Cleaning & Sanitization', amount: 1850, paymentMethod: 'CASH', createdAt: new Date().toISOString() }
-      ];
-      setExpenses(fallbackExpenses);
-      setTotalAmount(9350);
+      toast.error('Failed to load expenses');
     } finally {
-      setIsLoading(false);
+      setLoading(false);
     }
   };
 
-  useEffect(() => {
-    loadExpenses();
-  }, []);
+  useEffect(() => { load(); }, []);
 
-  const handleSave = async (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSaving(true);
     try {
-      await apiClient.post('/expenses', {
-        category,
-        description,
-        amount: Number(amount),
-        paymentMethod
-      });
+      await apiClient.post('/expenses', { ...form, amount: Number(form.amount) });
+      toast.success('Expense logged');
       setIsModalOpen(false);
-      setDescription('');
-      setAmount('');
-      loadExpenses();
-      toast.success('Expense recorded successfully');
+      setForm({ category: 'Utilities', description: '', amount: '', paymentMethod: 'CASH' });
+      load();
     } catch (err: any) {
       toast.error(err.message || 'Failed to record expense');
+    } finally {
+      setSaving(false);
     }
   };
 
+  const handleDelete = async (id: string) => {
+    try {
+      await apiClient.delete(`/expenses/${id}`);
+      toast.success('Expense deleted');
+      load();
+    } catch {
+      toast.error('Delete failed');
+    }
+  };
+
+  const totalSpent = expenses.reduce((s, e) => s + Number(e.amount || 0), 0);
+
   return (
-    <div className="space-y-6">
-      
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Operating Expenses</h1>
-          <p className="text-sm text-slate-500 mt-1">Track day-to-day shop operational overhead and cash disbursements</p>
-        </div>
-        <Button 
-          onClick={() => setIsModalOpen(true)} 
-          className="bg-blue-600 hover:bg-blue-700 shadow-sm flex items-center gap-2"
-        >
-          <Plus size={16} /> Record Expense
-        </Button>
-      </div>
-
-      {/* Summary Stat Card */}
-      <Card className="border-slate-200/90 shadow-2xs bg-gradient-to-tr from-slate-900 to-slate-800 text-white rounded-2xl overflow-hidden">
-        <CardContent className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-white/10 flex items-center justify-center text-amber-400">
-              <Wallet size={24} />
-            </div>
-            <div>
-              <p className="text-xs font-semibold text-slate-300 uppercase tracking-wider">Total Recorded Outflow</p>
-              <h2 className="text-3xl font-black mt-0.5" style={{ color: '#fcd34d' }}>{formatLKR(totalAmount)}</h2>
-            </div>
-          </div>
-          <div className="text-xs text-slate-400 font-medium">
-            {expenses.length} transaction{expenses.length === 1 ? '' : 's'} recorded
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Expenses Table / List */}
-      {isLoading ? (
-        <LoadingState />
-      ) : expenses.length === 0 ? (
-        <EmptyState 
-          icon={Wallet} 
-          title="No expenses logged yet" 
-          description="Log operating costs such as electricity bills, shop rent, transport, and supplies." 
-          actionLabel="Record Expense" 
-          onAction={() => setIsModalOpen(true)} 
-        />
-      ) : (
-        <Card className="border-slate-200/90 shadow-2xs rounded-2xl overflow-hidden bg-white">
-          <CardContent className="p-0 divide-y divide-slate-100">
-            {expenses.map((exp) => (
-              <div key={exp.id} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/60 transition-colors">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-slate-900 text-sm sm:text-base">{exp.description}</span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-                      {exp.category}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-3 text-xs text-slate-400 font-medium">
-                    <span className="flex items-center gap-1">
-                      <Calendar size={13} />
-                      {new Date(exp.expenseDate || exp.createdAt).toLocaleDateString('en-LK', { day: 'numeric', month: 'short', year: 'numeric' })}
-                    </span>
-                    <span>•</span>
-                    <span className="flex items-center gap-1">
-                      <CreditCard size={13} />
-                      Paid via {exp.paymentMethod || 'CASH'}
-                    </span>
-                  </div>
-                </div>
-                <div className="text-right">
-                  <span className="text-base font-bold text-rose-600 block">
-                    − {formatLKR(exp.amount)}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Modal */}
-      <Modal 
-        isOpen={isModalOpen} 
-        onClose={() => setIsModalOpen(false)} 
-        title="Record Shop Operating Expense"
-      >
-        <form onSubmit={handleSave} className="space-y-4 pt-2">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Expense Category *</label>
-            <select 
-              className="w-full border border-slate-300 rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
-              value={category} 
-              onChange={(e) => setCategory(e.target.value)}
-            >
-              {expenseCategories.map((c) => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
-          </div>
-
-          <Input 
-            required 
-            label="Expense Description" 
-            value={description} 
-            onChange={(e) => setDescription(e.target.value)} 
-            placeholder="e.g. Monthly Electricity Bill (CEB)"
+    <div className="space-y-5 pb-10">
+      <Modal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} title="Record Operating Expense" maxWidth="sm">
+        <form onSubmit={handleCreate} className="space-y-3.5">
+          <Select
+            label="Category"
+            value={form.category}
+            onChange={(e) => setForm({ ...form, category: e.target.value })}
+            options={[
+              { value: 'Utilities', label: 'Utilities (Electricity / Water)' },
+              { value: 'Rent', label: 'Shop Rent' },
+              { value: 'Salaries', label: 'Staff Salaries' },
+              { value: 'Packaging', label: 'Packaging & Bags' },
+              { value: 'Telecom & Internet', label: 'Telecom & Internet' },
+              { value: 'Maintenance', label: 'Maintenance & Repairs' },
+            ]}
           />
-
-          <Input 
-            required 
-            type="number" 
-            min="0.01" 
-            step="0.01" 
-            label="Amount (LKR)" 
-            value={amount} 
-            onChange={(e) => setAmount(e.target.value)} 
-            placeholder="e.g. 7500.00"
-          />
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Payment Method</label>
-            <select 
-              className="w-full border border-slate-300 rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
-              value={paymentMethod} 
-              onChange={(e) => setPaymentMethod(e.target.value)}
-            >
-              <option value="CASH">Cash in Hand</option>
-              <option value="CARD">Debit / Credit Card</option>
-              <option value="BANK_TRANSFER">Bank Online Transfer</option>
-              <option value="QR">LankaQR</option>
-            </select>
+          <Input label="Description" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} required />
+          <div className="grid grid-cols-2 gap-3">
+            <Input label="Amount (LKR)" type="number" step="any" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} required />
+            <Select
+              label="Method"
+              value={form.paymentMethod}
+              onChange={(e) => setForm({ ...form, paymentMethod: e.target.value })}
+              options={[
+                { value: 'CASH', label: 'Cash' },
+                { value: 'BANK_TRANSFER', label: 'Bank Transfer' },
+                { value: 'CARD', label: 'Card' },
+              ]}
+            />
           </div>
-
-          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-            <Button variant="secondary" type="button" onClick={() => setIsModalOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" className="bg-blue-600 hover:bg-blue-700">
-              Save Expense Outflow
-            </Button>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="secondary" type="button" onClick={() => setIsModalOpen(false)}>Cancel</Button>
+            <Button type="submit" isLoading={saving}>Save Expense</Button>
           </div>
         </form>
       </Modal>
 
+      <PageHeader
+        title="Operating Expenses"
+        subtitle="Track electricity, rent, bags, salaries & daily store overheads"
+        actions={<Button variant="primary" size="sm" onClick={() => setIsModalOpen(true)}><Plus size={15} /> Log Expense</Button>}
+      />
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <StatCard label="Total Recorded Expenses" value={formatLKR(totalSpent)} sublabel={`${expenses.length} expense entries`} icon={<Wallet size={19} />} tone="rose" />
+      </div>
+
+      {loading ? (
+        <LoadingState text="Loading expenses..." />
+      ) : expenses.length === 0 ? (
+        <EmptyState icon={Wallet} title="No expenses recorded" description="Track your store operating expenses to calculate net operating profit." actionLabel="Log Expense" onAction={() => setIsModalOpen(true)} />
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Date</TableHead>
+              <TableHead>Category</TableHead>
+              <TableHead>Description</TableHead>
+              <TableHead>Method</TableHead>
+              <TableHead className="text-right">Amount</TableHead>
+              <TableHead className="text-right"></TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {expenses.map((exp) => (
+              <TableRow key={exp.id}>
+                <TableCell className="text-xs text-slate-500">{new Date(exp.expenseDate || exp.createdAt).toLocaleDateString()}</TableCell>
+                <TableCell><Badge variant="default">{exp.category}</Badge></TableCell>
+                <TableCell className="font-semibold text-slate-900">{exp.description}</TableCell>
+                <TableCell className="text-xs">{exp.paymentMethod}</TableCell>
+                <TableCell className="text-right font-black text-rose-700 tabular-nums">{formatLKR(exp.amount)}</TableCell>
+                <TableCell className="text-right">
+                  <Button variant="ghost" size="xs" onClick={() => handleDelete(exp.id)} className="text-rose-600"><Trash2 size={14} /></Button>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
     </div>
   );
 };

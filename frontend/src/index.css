@@ -1,36 +1,26 @@
 @import "tailwindcss";
 
 @theme {
-  --color-primary-50: #eff6ff;
-  --color-primary-100: #dbeafe;
-  --color-primary-200: #bfdbfe;
-  --color-primary-300: #93c5fd;
-  --color-primary-400: #60a5fa;
-  --color-primary-500: #3b82f6;
-  --color-primary-600: #2563eb; /* Primary Brand */
-  --color-primary-700: #1d4ed8;
-  --color-primary-800: #1e40af;
-  --color-primary-900: #1e3a8a;
+  --color-navy-900: #0b1f3a;
+  --color-navy-800: #12315c;
+  --color-navy-700: #18427a;
 
-  --color-success-500: #10b981;
-  --color-success-600: #059669;
-  
-  --color-warning-500: #f59e0b;
-  --color-warning-600: #d97706;
-  
-  --color-danger-500: #ef4444;
-  --color-danger-600: #dc2626;
+  --color-brand-50: #eff6ff;
+  --color-brand-100: #dbeafe;
+  --color-brand-500: #2563eb;
+  --color-brand-600: #1d4ed8;
+  --color-brand-700: #1e40af;
 
-  --color-surface: #ffffff;
-  --color-surface-hover: #f9fafb;
-  --color-background: #f3f4f6;
-  
-  --color-text-main: #111827;
-  --color-text-muted: #6b7280;
-  
-  /* Fonts */
+  --color-emerald-500: #10b981;
+  --color-emerald-600: #059669;
+  --color-emerald-700: #047857;
+
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-  --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:root {
+  color-scheme: light;
 }
 
 body {
@@ -38,23 +28,23 @@ body {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  background-color: var(--color-background);
-  color: var(--color-text-main);
+  background-color: #f1f5f9;
+  color: #0f172a;
 }
 
-/* Base resets */
 * {
   box-sizing: border-box;
 }
 
-/* Headings inherit text color so Tailwind utility classes (text-white, text-amber-300, etc.) take full effect */
 h1, h2, h3, h4, h5, h6 {
   margin: 0;
-  font-weight: 600;
   color: inherit;
 }
 
-/* Ensure appearance-none cleanly removes native dropdown carets on Chrome/Edge/Safari/Firefox */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
 select.appearance-none {
   -webkit-appearance: none;
   -moz-appearance: none;
@@ -62,16 +52,6 @@ select.appearance-none {
   background-image: none;
 }
 
-a {
-  text-decoration: none;
-  color: inherit;
-}
-
-input, button, textarea, select {
-  font-family: inherit;
-}
-
-/* Hide arrows in number inputs */
 .hide-arrows::-webkit-outer-spin-button,
 .hide-arrows::-webkit-inner-spin-button {
   -webkit-appearance: none;
@@ -81,6 +61,21 @@ input, button, textarea, select {
   -moz-appearance: textfield;
 }
 
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.45);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.7);
+}
 
 @media print {
   body {
@@ -88,17 +83,13 @@ input, button, textarea, select {
     margin: 0;
     padding: 0;
   }
-  
   .no-print {
     display: none !important;
   }
-
   .print-only {
     display: block !important;
   }
-
   #root {
     display: none !important;
   }
 }
-

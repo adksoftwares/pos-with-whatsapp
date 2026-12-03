@@ -3,19 +3,24 @@ import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
-import { Package, ShoppingCart, TrendingUp, AlertTriangle, ArrowRight, Activity, Plus } from 'lucide-react';
+import { PageHeader, StatCard } from '../components/ui/PageHeader';
+import { LoadingState } from '../components/ui/LoadingState';
+import { Package, ShoppingCart, TrendingUp, AlertTriangle, ArrowRight, Activity, Plus, Receipt, Clock } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { formatLKR } from '../utils/currency';
 import { useAuth } from '../state/AuthContext';
+import { ReceiptPreviewModal } from '../components/ReceiptPreviewModal';
 
 export const Dashboard: React.FC = () => {
   const navigate = useNavigate();
   const { activeRole } = useAuth();
-  
+
   const [summary, setSummary] = useState<any>(null);
   const [recentSales, setRecentSales] = useState<any[]>([]);
-  const [lowStock, setLowStock] = useState<any>(null);
+  const [lowStock, setLowStock] = useState<{ outOfStock: any[]; lowStock: any[] }>({ outOfStock: [], lowStock: [] });
+  const [trend, setTrend] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [receiptOrderId, setReceiptOrderId] = useState<string | null>(null);
 
   useEffect(() => {
     loadDashboard();
@@ -24,250 +29,207 @@ export const Dashboard: React.FC = () => {
   const loadDashboard = async () => {
     setIsLoading(true);
     try {
-      const [sumRes, recentRes, stockRes] = await Promise.all([
+      const [sumRes, recentRes, stockRes, trendRes] = await Promise.all([
         apiClient.get('/dashboard/summary'),
         apiClient.get('/dashboard/recent-sales'),
-        apiClient.get('/dashboard/low-stock')
+        apiClient.get('/dashboard/low-stock'),
+        apiClient.get('/reports/sales-by-date').catch(() => ({ data: [] })),
       ]);
 
-      setSummary(sumRes.data || sumRes);
-      setRecentSales(recentRes.data || recentRes);
-      setLowStock(stockRes.data || stockRes);
-    } catch (error) {
+      setSummary(sumRes.data);
+      setRecentSales(Array.isArray(recentRes.data) ? recentRes.data : []);
+      setLowStock(stockRes.data || { outOfStock: [], lowStock: [] });
+      setTrend(Array.isArray(trendRes.data) ? trendRes.data : []);
+    } catch {
       setSummary({
-        todaySales: 12450,
-        todayOrders: 8,
-        todayItemsSold: 19,
-        averageOrderValue: 1556,
-        lowStockCount: 2,
-        outOfStockCount: 0
+        todaySales: 0,
+        todayOrders: 0,
+        todayItemsSold: 0,
+        averageOrderValue: 0,
+        lowStockCount: 0,
+        outOfStockCount: 0,
+        expiringSoonCount: 0,
       });
-      setRecentSales([
-        {
-          id: 'ord-fallback-1',
-          orderNumber: 'INV-882314',
-          completedAt: new Date(Date.now() - 1000 * 60 * 15).toISOString(),
-          grandTotal: 1840,
-          status: 'COMPLETED',
-          itemCount: 3,
-          paymentMethod: 'CASH'
-        }
-      ]);
-      setLowStock([]);
     } finally {
       setIsLoading(false);
     }
   };
 
   const isManagerOrAbove = ['OWNER', 'ADMIN', 'MANAGER'].includes(activeRole || '');
+  const maxTrendSale = Math.max(1000, ...trend.map((t) => Number(t.sales || 0)));
 
-  if (isLoading) {
-    return (
-      <div className="flex justify-center p-12">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-      </div>
-    );
-  }
-
+  if (isLoading) return <LoadingState text="Loading store overview..." />;
   if (!summary) return null;
 
   return (
-    <div className="space-y-6 pb-12">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-gray-900 tracking-tight">Dashboard</h2>
-          <p className="text-gray-500 text-sm mt-1">Today's operational overview for your store.</p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="primary" onClick={() => navigate('/pos')} className="gap-2">
-            <Plus size={16} /> New Bill
-          </Button>
-        </div>
-      </div>
-      
-      {/* Quick Actions */}
-      <div className="flex gap-3 overflow-x-auto pb-2">
-        <Button variant="secondary" onClick={() => navigate('/products')} className="shrink-0">Manage Inventory</Button>
-        <Button variant="secondary" onClick={() => navigate('/sales')} className="shrink-0">Sales History</Button>
-        {isManagerOrAbove && (
-          <Button variant="secondary" onClick={() => navigate('/reports')} className="shrink-0">View Reports</Button>
-        )}
+    <div className="space-y-6 pb-10">
+      {receiptOrderId && (
+        <ReceiptPreviewModal isOpen={!!receiptOrderId} onClose={() => setReceiptOrderId(null)} orderId={receiptOrderId} />
+      )}
+
+      <PageHeader
+        title="Store Overview"
+        subtitle="Live retail counter activity, revenue & stock health"
+        actions={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => navigate('/products')}>
+              <Package size={15} /> Inventory
+            </Button>
+            {isManagerOrAbove && (
+              <Button variant="secondary" size="sm" onClick={() => navigate('/reports')}>
+                Analytics
+              </Button>
+            )}
+            <Button variant="success" size="sm" onClick={() => navigate('/pos')}>
+              <Plus size={15} /> Open Billing Counter
+            </Button>
+          </>
+        }
+      />
+
+      {/* 4 Primary KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard
+          label="Today's Revenue"
+          value={formatLKR(summary.todaySales)}
+          sublabel={`${summary.todayOrders} completed bills`}
+          icon={<TrendingUp size={19} />}
+          tone="emerald"
+        />
+        <StatCard
+          label="Orders Today"
+          value={summary.todayOrders}
+          sublabel="Invoices processed"
+          icon={<ShoppingCart size={19} />}
+          tone="blue"
+        />
+        <StatCard
+          label="Items Sold"
+          value={summary.todayItemsSold}
+          sublabel="Total units / kg checked out"
+          icon={<Package size={19} />}
+          tone="purple"
+        />
+        <StatCard
+          label="Avg Bill Value"
+          value={formatLKR(summary.averageOrderValue)}
+          sublabel="Per customer basket"
+          icon={<Activity size={19} />}
+          tone="amber"
+        />
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        {/* Today's Sales */}
-        <Card className="hover:shadow-sm transition-all border-slate-200/80 bg-white">
-          <CardContent className="p-4 sm:p-5 flex flex-col justify-between h-full">
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider truncate">Today's Sales</span>
-              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shadow-xs shrink-0">
-                <TrendingUp size={19} />
-              </div>
-            </div>
-            <div className="mt-3">
-              <h4 className="text-lg sm:text-xl xl:text-2xl font-black text-slate-900 tracking-tight whitespace-nowrap">
-                {formatLKR(summary.todaySales)}
-              </h4>
-              <p className="text-xs text-slate-400 font-medium mt-1">Live store revenue</p>
-            </div>
-          </CardContent>
-        </Card>
-        
-        {/* Orders Today */}
-        <Card className="hover:shadow-sm transition-all border-slate-200/80 bg-white">
-          <CardContent className="p-4 sm:p-5 flex flex-col justify-between h-full">
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider truncate">Orders Today</span>
-              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shadow-xs shrink-0">
-                <ShoppingCart size={19} />
-              </div>
-            </div>
-            <div className="mt-3">
-              <h4 className="text-lg sm:text-xl xl:text-2xl font-black text-slate-900 tracking-tight">
-                {summary.todayOrders}
-              </h4>
-              <p className="text-xs text-slate-400 font-medium mt-1">Completed bills</p>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Items Sold Today */}
-        <Card className="hover:shadow-sm transition-all border-slate-200/80 bg-white">
-          <CardContent className="p-4 sm:p-5 flex flex-col justify-between h-full">
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider truncate">Items Sold</span>
-              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center shadow-xs shrink-0">
-                <Package size={19} />
-              </div>
-            </div>
-            <div className="mt-3">
-              <h4 className="text-lg sm:text-xl xl:text-2xl font-black text-slate-900 tracking-tight">
-                {summary.todayItemsSold}
-              </h4>
-              <p className="text-xs text-slate-400 font-medium mt-1">Checked out units</p>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Average Order Value */}
-        <Card className="hover:shadow-sm transition-all border-slate-200/80 bg-white">
-          <CardContent className="p-4 sm:p-5 flex flex-col justify-between h-full">
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider truncate">Avg Order Value</span>
-              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shadow-xs shrink-0">
-                <Activity size={19} />
-              </div>
-            </div>
-            <div className="mt-3">
-              <h4 className="text-lg sm:text-xl xl:text-2xl font-black text-slate-900 tracking-tight whitespace-nowrap">
-                {formatLKR(summary.averageOrderValue)}
-              </h4>
-              <p className="text-xs text-slate-400 font-medium mt-1">Per transaction average</p>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-      
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      {/* Main Split: Recent Invoices & Stock Alerts */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        {/* Recent Sales */}
         <Card className="lg:col-span-2">
-          <CardHeader className="flex flex-row items-center justify-between pb-2 border-b border-gray-100">
-            <CardTitle className="text-lg">Recent Sales</CardTitle>
-            <Button variant="ghost" size="sm" onClick={() => navigate('/sales')} className="text-blue-600 flex items-center gap-1">
-              View All <ArrowRight size={16} />
+          <CardHeader>
+            <CardTitle>Recent Invoices</CardTitle>
+            <Button variant="ghost" size="xs" onClick={() => navigate('/sales')}>
+              View All <ArrowRight size={13} />
             </Button>
           </CardHeader>
-          <CardContent className="p-0 overflow-x-auto">
+          <CardContent className="p-0">
             {recentSales.length === 0 ? (
-              <div className="p-8 text-center text-gray-500">
-                No completed sales today.
+              <div className="py-12 text-center text-slate-400 text-sm">
+                No sales completed yet today. Open the POS counter to make your first sale!
               </div>
             ) : (
-              <table className="w-full text-left text-sm">
-                <thead className="bg-gray-50 text-gray-600 border-b border-gray-200">
-                  <tr>
-                    <th className="px-6 py-3 font-medium">Order Number</th>
-                    <th className="px-6 py-3 font-medium">Time</th>
-                    <th className="px-6 py-3 font-medium">Items</th>
-                    <th className="px-6 py-3 font-medium">Payment</th>
-                    <th className="px-6 py-3 font-medium text-right">Total</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {recentSales.map((sale) => (
-                    <tr 
-                      key={sale.id} 
-                      className="hover:bg-gray-50 cursor-pointer" 
-                      onClick={() => navigate(`/sales/${sale.id}`)}
-                    >
-                      <td className="px-6 py-3 font-medium text-blue-600">{sale.orderNumber}</td>
-                      <td className="px-6 py-3 text-gray-600">
-                        {new Date(sale.completedAt).toLocaleTimeString([], { timeStyle: 'short' })}
-                      </td>
-                      <td className="px-6 py-3 text-gray-600">{sale.itemCount} items</td>
-                      <td className="px-6 py-3">
-                        <Badge variant="neutral">{sale.paymentMethod}</Badge>
-                      </td>
-                      <td className="px-6 py-3 text-right font-medium text-gray-900">{formatLKR(sale.grandTotal)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <div className="divide-y divide-slate-100">
+                {recentSales.map((order: any) => (
+                  <div
+                    key={order.id}
+                    className="px-5 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/80 transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-sm text-slate-900">{order.orderNumber}</span>
+                        <Badge variant={order.status === 'COMPLETED' ? 'success' : 'danger'}>{order.status}</Badge>
+                        <Badge variant="info">{order.paymentMethod}</Badge>
+                      </div>
+                      <div className="text-xs text-slate-400 mt-0.5 flex items-center gap-2">
+                        <span>{order.customerName || 'Walk-in'}</span>
+                        <span>• {order.itemCount} items</span>
+                        <span>• {new Date(order.completedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="font-black text-sm text-slate-900 tabular-nums">{formatLKR(order.grandTotal)}</span>
+                      <Button variant="secondary" size="xs" onClick={() => setReceiptOrderId(order.id)}>
+                        <Receipt size={13} /> Receipt
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
           </CardContent>
         </Card>
-        
-        <div className="space-y-6">
+
+        {/* Stock & Expiry Watchlist */}
+        <div className="space-y-4">
           <Card>
-            <CardHeader className="pb-2 border-b border-gray-100 flex flex-row items-center justify-between">
-              <CardTitle className="text-lg flex items-center gap-2 text-red-600">
-                <AlertTriangle size={18} /> Out of Stock ({summary.outOfStockCount})
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <AlertTriangle size={16} className="text-amber-500" /> Stock Alerts
               </CardTitle>
+              <Badge variant={(lowStock.outOfStock?.length || 0) > 0 ? 'danger' : 'warning'}>
+                {(lowStock.outOfStock?.length || 0) + (lowStock.lowStock?.length || 0)}
+              </Badge>
             </CardHeader>
-            <CardContent className="p-0">
-              <div className="divide-y divide-gray-100">
-                {lowStock?.outOfStock?.length === 0 ? (
-                  <div className="p-4 text-center text-sm text-gray-500">
-                    No active products are currently out of stock.
-                  </div>
-                ) : (
-                  lowStock?.outOfStock?.map((item: any) => (
-                    <div key={item.id} className="p-4 flex justify-between items-center hover:bg-gray-50 cursor-pointer" onClick={() => navigate('/products')}>
-                      <div>
-                        <p className="font-medium text-gray-900 text-sm">{item.name}</p>
-                        {item.sku && <p className="text-xs text-gray-500">SKU: {item.sku}</p>}
-                      </div>
-                      <Badge variant="danger">0 {item.unit}</Badge>
-                    </div>
-                  ))
-                )}
-              </div>
+            <CardContent className="space-y-2.5">
+              {[...(lowStock.outOfStock || []), ...(lowStock.lowStock || [])].slice(0, 6).map((item: any) => (
+                <div key={item.id} className="flex items-center justify-between text-xs p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+                  <span className="font-semibold text-slate-800 truncate pr-2">{item.name}</span>
+                  <Badge variant={Number(item.stockQuantity) <= 0 ? 'danger' : 'warning'}>
+                    {item.stockQuantity} {item.unit}
+                  </Badge>
+                </div>
+              ))}
+              {(lowStock.outOfStock?.length || 0) + (lowStock.lowStock?.length || 0) === 0 && (
+                <p className="text-xs text-emerald-700 bg-emerald-50 p-3 rounded-xl font-semibold text-center">
+                  All products have healthy stock levels!
+                </p>
+              )}
+              {summary.expiringSoonCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => navigate('/products?filter=expiring')}
+                  className="w-full p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold flex items-center justify-between hover:bg-amber-100 cursor-pointer"
+                >
+                  <span className="flex items-center gap-1.5"><Clock size={14} /> Expiring Within 30 Days</span>
+                  <span>{summary.expiringSoonCount} items →</span>
+                </button>
+              )}
             </CardContent>
           </Card>
 
+          {/* Compact Sales Trend */}
           <Card>
-            <CardHeader className="pb-2 border-b border-gray-100 flex flex-row items-center justify-between">
-              <CardTitle className="text-lg flex items-center gap-2 text-yellow-600">
-                <AlertTriangle size={18} /> Low Stock ({summary.lowStockCount})
-              </CardTitle>
+            <CardHeader>
+              <CardTitle>Daily Sales Trend</CardTitle>
             </CardHeader>
-            <CardContent className="p-0">
-              <div className="divide-y divide-gray-100">
-                {lowStock?.lowStock?.length === 0 ? (
-                  <div className="p-4 text-center text-sm text-gray-500">
-                    All active products are currently above their low-stock thresholds.
-                  </div>
-                ) : (
-                  lowStock?.lowStock?.map((item: any) => (
-                    <div key={item.id} className="p-4 flex justify-between items-center hover:bg-gray-50 cursor-pointer" onClick={() => navigate('/products')}>
-                      <div>
-                        <p className="font-medium text-gray-900 text-sm">{item.name}</p>
-                        {item.sku && <p className="text-xs text-gray-500">SKU: {item.sku}</p>}
+            <CardContent>
+              {trend.length === 0 ? (
+                <p className="text-xs text-slate-400 text-center py-4">Complete orders to view revenue bars.</p>
+              ) : (
+                <div className="space-y-2">
+                  {trend.slice(-5).map((day: any) => (
+                    <div key={day.date} className="space-y-1">
+                      <div className="flex justify-between text-[11px] font-semibold">
+                        <span className="text-slate-500">{day.date}</span>
+                        <span className="text-slate-900 tabular-nums">{formatLKR(day.sales)}</span>
                       </div>
-                      <Badge variant="warning">{item.stockQuantity} {item.unit}</Badge>
+                      <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                        <div
+                          className="h-full bg-[#12315c] rounded-full"
+                          style={{ width: `${Math.min(100, Math.round((Number(day.sales) / maxTrendSale) * 100))}%` }}
+                        />
+                      </div>
                     </div>
-                  ))
-                )}
-              </div>
+                  ))}
+                </div>
+              )}
             </CardContent>
           </Card>
         </div>

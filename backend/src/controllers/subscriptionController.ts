@@ -1,412 +1,228 @@
-import { Request, Response, NextFunction } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { Request, Response } from 'express';
+import { prisma } from '../lib/prisma';
 import { ApiError } from '../core/ApiError';
 import { ApiResponse } from '../core/ApiResponse';
-import { getSubscriptionInfo, getActiveSubscription } from '../services/entitlementService';
+import { asyncHandler } from '../core/asyncHandler';
+import { getSubscriptionInfo } from '../services/entitlementService';
 
-const prisma = new PrismaClient();
-
-// ─── Helper ───────────────────────────────────────────────────────────────────
-
-const requireSuperAdmin = (req: Request) => {
+const assertSuperAdmin = (req: Request) => {
   if (!req.user?.isSuperAdmin) {
-    throw ApiError.forbidden(
-      'Super Admin access required. This action is restricted to platform administrators.'
-    );
+    throw ApiError.forbidden('Super Admin privileges required.');
   }
 };
 
-// ─── Business-facing endpoints ────────────────────────────────────────────────
+export const getMySubscription = asyncHandler(async (req: Request, res: Response) => {
+  const info = await getSubscriptionInfo(req.businessMembership.businessId);
+  return ApiResponse.success(res, info, 'Subscription info retrieved');
+});
 
-// GET /api/v1/subscription — current business subscription info
-export const getMySubscription = async (
-  req: Request,
-  res: Response,
-  next: NextFunction
-) => {
-  try {
-    const businessId = req.businessMembership.businessId;
-    const info = await getSubscriptionInfo(businessId);
-    return ApiResponse.success(res, info, 'Subscription info retrieved');
-  } catch (error) {
-    next(error);
-  }
-};
+export const getPlans = asyncHandler(async (_req: Request, res: Response) => {
+  const plans = await prisma.plan.findMany({
+    where: { isActive: true },
+    orderBy: { price: 'asc' },
+  });
+  return ApiResponse.success(
+    res,
+    plans.map((p) => ({ ...p, price: Number(p.price) })),
+    'Plans retrieved'
+  );
+});
 
-// GET /api/v1/subscription/plans — all active plans
-export const getPlans = async (
-  req: Request,
-  res: Response,
-  next: NextFunction
-) => {
-  try {
-    const plans = await prisma.plan.findMany({
-      where: { isActive: true },
-      orderBy: { price: 'asc' },
-    });
-    return ApiResponse.success(res, plans, 'Plans retrieved');
-  } catch (error) {
-    next(error);
-  }
-};
+export const getSubscriptionHistory = asyncHandler(async (req: Request, res: Response) => {
+  const events = await prisma.subscriptionEvent.findMany({
+    where: { businessId: req.businessMembership.businessId },
+    orderBy: { createdAt: 'desc' },
+    take: 50,
+    include: { performedBy: { select: { id: true, name: true } } },
+  });
+  return ApiResponse.success(res, events, 'Subscription history retrieved');
+});
 
-// GET /api/v1/subscription/history — subscription history for current business
-export const getSubscriptionHistory = async (
-  req: Request,
-  res: Response,
-  next: NextFunction
-) => {
-  try {
-    const businessId = req.businessMembership.businessId;
-    const events = await prisma.subscriptionEvent.findMany({
+export const adminListSubscriptions = asyncHandler(async (req: Request, res: Response) => {
+  assertSuperAdmin(req);
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
+  const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+
+  const where = search ? { name: { contains: search, mode: 'insensitive' as const } } : {};
+
+  const [businesses, total] = await Promise.all([
+    prisma.business.findMany({
+      where,
+      include: {
+        subscriptions: { include: { plan: true }, orderBy: { createdAt: 'desc' }, take: 1 },
+        _count: { select: { products: { where: { status: 'ACTIVE' } } } },
+      },
+      skip: (page - 1) * limit,
+      take: limit,
+      orderBy: { name: 'asc' },
+    }),
+    prisma.business.count({ where }),
+  ]);
+
+  const now = new Date();
+  const result = businesses.map((b) => {
+    const latest = b.subscriptions[0] || null;
+    const isExpired = Boolean(latest?.plan.code !== 'FREE' && latest?.expiresAt && now >= latest.expiresAt);
+    return {
+      businessId: b.id,
+      businessName: b.name,
+      productCount: b._count.products,
+      plan: latest
+        ? { code: latest.plan.code, name: latest.plan.name, productLimit: latest.plan.productLimit }
+        : { code: 'NONE', name: 'No Plan', productLimit: 100 },
+      status: isExpired ? 'EXPIRED' : latest?.status || 'NONE',
+      subscriptionId: latest?.id || null,
+      startsAt: latest?.startsAt || null,
+      expiresAt: latest?.expiresAt || null,
+      activatedAt: latest?.activatedAt || null,
+    };
+  });
+
+  return ApiResponse.success(res, {
+    businesses: result,
+    pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
+  });
+});
+
+export const adminGetBusinessSubscription = asyncHandler(async (req: Request, res: Response) => {
+  assertSuperAdmin(req);
+  const { businessId } = req.params;
+
+  const business = await prisma.business.findUnique({
+    where: { id: businessId },
+    include: { _count: { select: { products: { where: { status: 'ACTIVE' } } } } },
+  });
+  if (!business) throw ApiError.notFound('Business not found');
+
+  const [info, history] = await Promise.all([
+    getSubscriptionInfo(businessId),
+    prisma.subscriptionEvent.findMany({
       where: { businessId },
       orderBy: { createdAt: 'desc' },
-      take: 50,
-      include: {
-        performedBy: { select: { id: true, name: true } },
-      },
-    });
-    return ApiResponse.success(res, events, 'Subscription history retrieved');
-  } catch (error) {
-    next(error);
-  }
-};
+      take: 20,
+      include: { performedBy: { select: { id: true, name: true } } },
+    }),
+  ]);
 
-// ─── Super Admin endpoints ────────────────────────────────────────────────────
+  return ApiResponse.success(res, {
+    business: { id: business.id, name: business.name, productCount: business._count.products },
+    subscription: info,
+    history,
+  });
+});
 
-// GET /api/v1/subscription/admin/all
-export const adminListSubscriptions = async (
-  req: Request,
-  res: Response,
-  next: NextFunction
-) => {
-  try {
-    requireSuperAdmin(req);
-    const { search, page = 1, limit = 20 } = req.query as any;
-    const skip = (Number(page) - 1) * Number(limit);
+async function activateProPlan(businessId: string, adminUserId: string, reason: string, isReactivation: boolean) {
+  const business = await prisma.business.findUnique({ where: { id: businessId } });
+  if (!business) throw ApiError.notFound('Business not found');
 
-    const nameFilter = search
-      ? { name: { contains: search as string, mode: 'insensitive' as const } }
-      : {};
+  const proPlan = await prisma.plan.findUnique({ where: { code: 'PRO' } });
+  if (!proPlan) throw ApiError.internal('PRO plan not seeded');
 
-    const [businesses, total] = await Promise.all([
-      prisma.business.findMany({
-        where: nameFilter,
-        include: {
-          subscriptions: {
-            include: { plan: true },
-            orderBy: { createdAt: 'desc' },
-            take: 1,
-          },
-          _count: { select: { products: { where: { status: 'ACTIVE' } } } },
-        },
-        skip,
-        take: Number(limit),
-        orderBy: { name: 'asc' },
-      }),
-      prisma.business.count({ where: nameFilter }),
-    ]);
+  const now = new Date();
+  const expiresAt = new Date(now);
+  expiresAt.setDate(expiresAt.getDate() + (proPlan.billingDays || 30));
 
-    const now = new Date();
-    const result = businesses.map((b) => {
-      const latestSub = b.subscriptions[0] || null;
-      const isExpired =
-        latestSub?.plan.code !== 'FREE' &&
-        latestSub?.expiresAt &&
-        now >= latestSub.expiresAt;
-      return {
-        businessId: b.id,
-        businessName: b.name,
-        productCount: b._count.products,
-        plan: latestSub
-          ? {
-              code: latestSub.plan.code,
-              name: latestSub.plan.name,
-              productLimit: latestSub.plan.productLimit,
-            }
-          : { code: 'NONE', name: 'No Plan', productLimit: 10 },
-        status: isExpired ? 'EXPIRED' : latestSub?.status || 'NONE',
-        subscriptionId: latestSub?.id || null,
-        startsAt: latestSub?.startsAt || null,
-        expiresAt: latestSub?.expiresAt || null,
-        activatedAt: latestSub?.activatedAt || null,
-      };
-    });
-
-    return ApiResponse.success(res, {
-      businesses: result,
-      pagination: {
-        total,
-        page: Number(page),
-        limit: Number(limit),
-        totalPages: Math.ceil(total / Number(limit)),
-      },
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
-// GET /api/v1/subscription/admin/:businessId
-export const adminGetBusinessSubscription = async (
-  req: Request,
-  res: Response,
-  next: NextFunction
-) => {
-  try {
-    requireSuperAdmin(req);
-    const { businessId } = req.params;
-
-    const business = await prisma.business.findUnique({
-      where: { id: businessId },
-      include: { _count: { select: { products: { where: { status: 'ACTIVE' } } } } },
-    });
-    if (!business) throw ApiError.notFound('Business not found');
-
-    const [info, events] = await Promise.all([
-      getSubscriptionInfo(businessId),
-      prisma.subscriptionEvent.findMany({
-        where: { businessId },
-        orderBy: { createdAt: 'desc' },
-        take: 20,
-        include: { performedBy: { select: { id: true, name: true } } },
-      }),
-    ]);
-
-    return ApiResponse.success(res, {
-      business: { id: business.id, name: business.name, productCount: business._count.products },
-      subscription: info,
-      history: events,
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
-// POST /api/v1/subscription/admin/:businessId/activate
-export const adminActivatePro = async (
-  req: Request,
-  res: Response,
-  next: NextFunction
-) => {
-  try {
-    requireSuperAdmin(req);
-    const { businessId } = req.params;
-    const { reason } = req.body;
-
-    const business = await prisma.business.findUnique({ where: { id: businessId } });
-    if (!business) throw ApiError.notFound('Business not found');
-
-    const proPlan = await prisma.plan.findUnique({ where: { code: 'PRO' } });
-    if (!proPlan) throw ApiError.internal('PRO plan not configured. Please run the plan seeder.');
-
-    // Check for already active PRO subscription
-    const existing = await prisma.subscription.findFirst({
-      where: { businessId, status: 'ACTIVE', plan: { code: 'PRO' } },
-      include: { plan: true },
-    });
-    if (existing) {
-      throw new ApiError(409, 'Business already has an active PRO subscription.', 'DUPLICATE_ACTIVATION');
-    }
-
-    const now = new Date();
-    const expiresAt = new Date(now);
-    expiresAt.setDate(expiresAt.getDate() + (proPlan.billingDays || 30));
-
-    await prisma.$transaction(async (tx) => {
-      // Cancel any existing active subscriptions
-      await tx.subscription.updateMany({
-        where: { businessId, status: 'ACTIVE' },
-        data: {
-          status: 'CANCELLED',
-          cancelledAt: now,
-          cancellationReason: 'Superseded by new PRO activation',
-        },
-      });
-
-      const subscription = await tx.subscription.create({
-        data: {
-          businessId,
-          planId: proPlan.id,
-          status: 'ACTIVE',
-          startsAt: now,
-          expiresAt,
-          activatedAt: now,
-          activatedById: req.user.id,
-        },
-        include: { plan: true },
-      });
-
-      await tx.subscriptionEvent.create({
-        data: {
-          subscriptionId: subscription.id,
-          businessId,
-          eventType: 'PRO_ACTIVATED',
-          performedById: req.user.id,
-          reason: reason || 'Manual Super Admin activation',
-          metadata: { startsAt: now, expiresAt },
-        },
-      });
-
-      await tx.auditLog.create({
-        data: {
-          businessId,
-          userId: req.user.id,
-          action: 'PRO_ACTIVATED',
-          entityType: 'SUBSCRIPTION',
-          entityId: subscription.id,
-          details: { reason, startsAt: now, expiresAt },
-        },
-      });
-
-      return subscription;
-    });
-
-    const info = await getSubscriptionInfo(businessId);
-    return ApiResponse.success(res, info, 'PRO plan activated successfully');
-  } catch (error) {
-    next(error);
-  }
-};
-
-// POST /api/v1/subscription/admin/:businessId/reactivate
-export const adminReactivatePro = async (
-  req: Request,
-  res: Response,
-  next: NextFunction
-) => {
-  try {
-    requireSuperAdmin(req);
-    const { businessId } = req.params;
-    const { reason } = req.body;
-
-    const business = await prisma.business.findUnique({ where: { id: businessId } });
-    if (!business) throw ApiError.notFound('Business not found');
-
-    const proPlan = await prisma.plan.findUnique({ where: { code: 'PRO' } });
-    if (!proPlan) throw ApiError.internal('PRO plan not configured.');
-
-    // Find most recent PRO subscription to reference in event metadata
-    const prevSub = await prisma.subscription.findFirst({
-      where: { businessId, plan: { code: 'PRO' } },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    const now = new Date();
-    const expiresAt = new Date(now);
-    expiresAt.setDate(expiresAt.getDate() + (proPlan.billingDays || 30));
-
-    await prisma.$transaction(async (tx) => {
-      // Cancel any existing active subscriptions
-      await tx.subscription.updateMany({
-        where: { businessId, status: 'ACTIVE' },
-        data: {
-          status: 'CANCELLED',
-          cancelledAt: now,
-          cancellationReason: 'Superseded by reactivation',
-        },
-      });
-
-      const subscription = await tx.subscription.create({
-        data: {
-          businessId,
-          planId: proPlan.id,
-          status: 'ACTIVE',
-          startsAt: now,
-          expiresAt,
-          activatedAt: now,
-          activatedById: req.user.id,
-        },
-        include: { plan: true },
-      });
-
-      await tx.subscriptionEvent.create({
-        data: {
-          subscriptionId: subscription.id,
-          businessId,
-          eventType: 'PRO_REACTIVATED',
-          performedById: req.user.id,
-          reason: reason || 'Manual Super Admin reactivation',
-          metadata: { previousSubId: prevSub?.id, startsAt: now, expiresAt },
-        },
-      });
-
-      await tx.auditLog.create({
-        data: {
-          businessId,
-          userId: req.user.id,
-          action: 'PRO_REACTIVATED',
-          entityType: 'SUBSCRIPTION',
-          entityId: subscription.id,
-          details: { reason, startsAt: now, expiresAt },
-        },
-      });
-
-      return subscription;
-    });
-
-    const info = await getSubscriptionInfo(businessId);
-    return ApiResponse.success(res, info, 'PRO plan reactivated successfully');
-  } catch (error) {
-    next(error);
-  }
-};
-
-// POST /api/v1/subscription/admin/:businessId/cancel
-export const adminCancelSubscription = async (
-  req: Request,
-  res: Response,
-  next: NextFunction
-) => {
-  try {
-    requireSuperAdmin(req);
-    const { businessId } = req.params;
-    const { reason } = req.body;
-
-    const activeSub = await prisma.subscription.findFirst({
+  await prisma.$transaction(async (tx) => {
+    await tx.subscription.updateMany({
       where: { businessId, status: 'ACTIVE' },
-      include: { plan: true },
+      data: {
+        status: 'CANCELLED',
+        cancelledAt: now,
+        cancellationReason: isReactivation ? 'Superseded by reactivation' : 'Superseded by PRO activation',
+      },
     });
 
-    if (!activeSub) throw ApiError.notFound('No active subscription found');
-    if (activeSub.plan.code === 'FREE') throw ApiError.badRequest('Cannot cancel the Free plan');
-
-    const now = new Date();
-    await prisma.$transaction(async (tx) => {
-      await tx.subscription.update({
-        where: { id: activeSub.id },
-        data: {
-          status: 'CANCELLED',
-          cancelledAt: now,
-          cancellationReason: reason || 'Cancelled by Super Admin',
-        },
-      });
-
-      await tx.subscriptionEvent.create({
-        data: {
-          subscriptionId: activeSub.id,
-          businessId,
-          eventType: 'PRO_CANCELLED',
-          performedById: req.user.id,
-          reason: reason || 'Cancelled by Super Admin',
-        },
-      });
-
-      await tx.auditLog.create({
-        data: {
-          businessId,
-          userId: req.user.id,
-          action: 'PRO_CANCELLED',
-          entityType: 'SUBSCRIPTION',
-          entityId: activeSub.id,
-          details: { reason },
-        },
-      });
+    const sub = await tx.subscription.create({
+      data: {
+        businessId,
+        planId: proPlan.id,
+        status: 'ACTIVE',
+        startsAt: now,
+        expiresAt,
+        activatedAt: now,
+        activatedById: adminUserId,
+      },
     });
 
-    const info = await getSubscriptionInfo(businessId);
-    return ApiResponse.success(res, info, 'Subscription cancelled');
-  } catch (error) {
-    next(error);
-  }
-};
+    await tx.subscriptionEvent.create({
+      data: {
+        subscriptionId: sub.id,
+        businessId,
+        eventType: isReactivation ? 'PRO_REACTIVATED' : 'PRO_ACTIVATED',
+        performedById: adminUserId,
+        reason,
+        metadata: { startsAt: now.toISOString(), expiresAt: expiresAt.toISOString() },
+      },
+    });
+
+    await tx.auditLog.create({
+      data: {
+        businessId,
+        userId: adminUserId,
+        action: isReactivation ? 'PRO_REACTIVATED' : 'PRO_ACTIVATED',
+        entityType: 'SUBSCRIPTION',
+        entityId: sub.id,
+        details: { reason },
+      },
+    });
+  });
+
+  return getSubscriptionInfo(businessId);
+}
+
+export const adminActivatePro = asyncHandler(async (req: Request, res: Response) => {
+  assertSuperAdmin(req);
+  const { businessId } = req.params;
+  const existing = await prisma.subscription.findFirst({
+    where: { businessId, status: 'ACTIVE', plan: { code: 'PRO' } },
+  });
+  if (existing) throw ApiError.conflict('Business already has an active PRO subscription.');
+
+  const info = await activateProPlan(businessId, req.user.id, req.body.reason || 'Super Admin activation', false);
+  return ApiResponse.success(res, info, 'PRO plan activated');
+});
+
+export const adminReactivatePro = asyncHandler(async (req: Request, res: Response) => {
+  assertSuperAdmin(req);
+  const info = await activateProPlan(
+    req.params.businessId,
+    req.user.id,
+    req.body.reason || 'Super Admin reactivation',
+    true
+  );
+  return ApiResponse.success(res, info, 'PRO plan reactivated');
+});
+
+export const adminCancelSubscription = asyncHandler(async (req: Request, res: Response) => {
+  assertSuperAdmin(req);
+  const { businessId } = req.params;
+  const { reason } = req.body;
+
+  const activeSub = await prisma.subscription.findFirst({
+    where: { businessId, status: 'ACTIVE' },
+    include: { plan: true },
+  });
+  if (!activeSub) throw ApiError.notFound('No active subscription found');
+  if (activeSub.plan.code === 'FREE') throw ApiError.badRequest('Cannot cancel Free plan');
+
+  const now = new Date();
+  await prisma.$transaction([
+    prisma.subscription.update({
+      where: { id: activeSub.id },
+      data: { status: 'CANCELLED', cancelledAt: now, cancellationReason: reason || 'Cancelled by Super Admin' },
+    }),
+    prisma.subscriptionEvent.create({
+      data: {
+        subscriptionId: activeSub.id,
+        businessId,
+        eventType: 'PRO_CANCELLED',
+        performedById: req.user.id,
+        reason: reason || 'Cancelled by Super Admin',
+      },
+    }),
+  ]);
+
+  const info = await getSubscriptionInfo(businessId);
+  return ApiResponse.success(res, info, 'Subscription cancelled');
+});

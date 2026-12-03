@@ -1,121 +1,118 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Modal } from './ui/Modal';
 import { Button } from './ui/Button';
 import { Input } from './ui/Input';
-import { MessageCircle } from 'lucide-react';
+import { MessageCircle, Send } from 'lucide-react';
 import { WhatsAppService } from '../services/whatsappService';
+import { apiClient } from '../api/client';
 import toast from 'react-hot-toast';
 
 interface WhatsAppShareModalProps {
   isOpen: boolean;
   onClose: () => void;
   receiptData: any;
-  
 }
 
 export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({ isOpen, onClose, receiptData }) => {
   const [phoneNumber, setPhoneNumber] = useState('');
+  const [messageText, setMessageText] = useState('');
   const [error, setError] = useState('');
+  const [isSending, setIsSending] = useState(false);
+
+  useEffect(() => {
+    if (isOpen && receiptData) {
+      setPhoneNumber(receiptData.customer?.phone || '');
+      setMessageText(WhatsAppService.generateMessage(receiptData));
+      setError('');
+    }
+  }, [isOpen, receiptData]);
 
   if (!receiptData) return null;
 
-  const handleShare = async () => {
-    if (!phoneNumber) {
-      setError('Phone number is required');
+  const handleSendWhatsApp = async () => {
+    if (!phoneNumber.trim()) {
+      setError('Customer phone number is required');
       return;
     }
-
     if (!WhatsAppService.isValidPhoneNumber(phoneNumber)) {
-      setError('Please enter a valid phone number (e.g. 0712345678)');
+      setError('Enter a valid Sri Lankan / international mobile number (e.g. 0771234567)');
       return;
     }
 
-    setError('');
-    let copied = false;
-    if (receiptData.imageBlob) {
-      try {
-        const textBlob = new Blob([previewMessage], { type: 'text/plain' });
-        await navigator.clipboard.write([
-          new ClipboardItem({ 
-            'image/png': receiptData.imageBlob,
-            'text/plain': textBlob
-          })
-        ]);
-        copied = true;
-      } catch (e: any) {
-        console.error('Clipboard write failed:', e);
-        toast.error('Clipboard write failed: ' + e.message);
-      }
-    }
+    setIsSending(true);
+    try {
+      const res = await apiClient.post('/whatsapp/receipt', {
+        orderId: receiptData.id || receiptData.orderNumber,
+        phoneNumber,
+        customMessage: messageText,
+      });
 
-    const deepLink = WhatsAppService.getWhatsAppDeepLink(phoneNumber, receiptData);
-    const newWindow = window.open(deepLink, '_blank', 'noopener,noreferrer');
-    
-    if (newWindow) {
-      if (copied) {
-        toast.success('WhatsApp opened. Image Copied! Paste (Ctrl+V) to send.', { duration: 6000 });
-      } else {
-        toast.success('WhatsApp opened.');
+      if (res.data?.sentViaCloudApi) {
+        toast.success('Receipt sent automatically via WhatsApp Cloud API!');
+        onClose();
+        return;
       }
+
+      if (receiptData.imageBlob) {
+        try {
+          const textBlob = new Blob([messageText], { type: 'text/plain' });
+          await navigator.clipboard.write([
+            new ClipboardItem({ 'image/png': receiptData.imageBlob, 'text/plain': textBlob }),
+          ]);
+        } catch {}
+      }
+
+      const link = res.data?.shareLink || WhatsAppService.getWhatsAppDeepLink(phoneNumber, messageText);
+      const win = window.open(link, '_blank', 'noopener,noreferrer');
+      if (win) {
+        toast.success('WhatsApp opened with itemized receipt!');
+        onClose();
+      } else {
+        toast.error('Pop-up blocked. Please allow pop-ups to open WhatsApp.');
+      }
+    } catch (err: any) {
+      const link = WhatsAppService.getWhatsAppDeepLink(phoneNumber, messageText);
+      window.open(link, '_blank', 'noopener,noreferrer');
+      toast.success('Opening WhatsApp...');
       onClose();
-    } else {
-      toast.error('Browser blocked WhatsApp window. Please allow pop-ups.');
+    } finally {
+      setIsSending(false);
     }
   };
 
-  const previewMessage = WhatsAppService.generateMessage(receiptData);
-
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Send WhatsApp Bill" maxWidth="sm">
+    <Modal isOpen={isOpen} onClose={onClose} title="Send Bill on WhatsApp" maxWidth="md">
       <div className="space-y-4">
+        <Input
+          label="Customer WhatsApp Number"
+          placeholder="077 123 4567 or +94 77 123 4567"
+          value={phoneNumber}
+          onChange={(e) => {
+            setPhoneNumber(e.target.value);
+            setError('');
+          }}
+          error={error}
+          autoFocus
+        />
+
         <div>
-          <Input 
-            label="Customer WhatsApp Number" 
-            placeholder="e.g. 071 234 5678"
-            value={phoneNumber}
-            onChange={(e) => { setPhoneNumber(e.target.value); setError(''); }}
-            error={error}
+          <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+            Receipt Message Preview
+          </label>
+          <textarea
+            rows={9}
+            value={messageText}
+            onChange={(e) => setMessageText(e.target.value)}
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-mono text-slate-800 outline-none focus:border-emerald-600 focus:bg-white"
           />
-          <p className="text-xs text-gray-500 mt-1">
-            Format: +9471XXXXXXX or local 071XXXXXXX
-          </p>
         </div>
 
-        <div className="bg-gray-50 p-3 rounded-lg border border-gray-200">
-          <p className="text-xs font-semibold text-gray-500 mb-2 uppercase">Message Preview</p>
-          <pre className="text-sm font-sans whitespace-pre-wrap text-gray-800">
-            {previewMessage}
-          </pre>
-        </div>
-
-        <div className="pt-2 flex flex-wrap justify-end gap-3">
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          
-          {navigator.share && (
-                                                            <Button variant="secondary" onClick={async () => {
-              try {
-                let shareData: any = {
-                  title: `Receipt ${receiptData.orderNumber}`,
-                  text: previewMessage,
-                };
-                if (receiptData.imageBlob) {
-                  const file = new File([receiptData.imageBlob], `Invoice_${receiptData.orderNumber}.png`, { type: 'image/png' });
-                  if (navigator.canShare && navigator.canShare({ files: [file] })) {
-                    shareData.files = [file];
-                  }
-                }
-                await navigator.share(shareData);
-              } catch (e: any) {
-                toast.error('Share failed: ' + e.message);
-              }
-            }}>
-              Share...
-            </Button>
-          )}
-
-          <Button onClick={handleShare} className="gap-2 bg-green-600 hover:bg-green-700 text-white">
-            <MessageCircle size={18} />
-            Open WhatsApp
+        <div className="flex justify-end gap-2 pt-2">
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button variant="success" onClick={handleSendWhatsApp} isLoading={isSending}>
+            <MessageCircle size={16} />
+            <span>Send via WhatsApp</span>
+            <Send size={14} />
           </Button>
         </div>
       </div>

@@ -1,1 +1,13 @@
-import{Router}from'express';import{authenticate,requireBusinessAccess}from'../../middleware/auth';import{list,receive}from'../../controllers/purchaseController';const r=Router();r.use(authenticate,requireBusinessAccess());r.get('/',list);r.post('/receive',receive);export default r;
+import { Router } from 'express';
+import { authenticate, requireBusinessAccess } from '../../middleware/auth';
+import { validate } from '../../middleware/validate';
+import { receivePurchaseSchema } from '../../validation/schemas';
+import * as purchaseController from '../../controllers/purchaseController';
+
+const router = Router();
+router.use(authenticate, requireBusinessAccess(['OWNER', 'ADMIN', 'MANAGER']));
+
+router.get('/', purchaseController.listPurchases);
+router.post('/receive', validate(receivePurchaseSchema), purchaseController.receivePurchase);
+
+export default router;

@@ -1,317 +1,290 @@
-import { Request, Response, NextFunction } from 'express';
-import { PrismaClient, Prisma } from '@prisma/client';
+import { Request, Response } from 'express';
+import { prisma } from '../lib/prisma';
 import { ApiError } from '../core/ApiError';
 import { ApiResponse } from '../core/ApiResponse';
+import { asyncHandler } from '../core/asyncHandler';
 import { checkProductLimit } from '../services/entitlementService';
+import { Prisma } from '@prisma/client';
 
-const prisma = new PrismaClient();
+const serializeProduct = (p: any) => ({
+  ...p,
+  sellingPrice: Number(p.sellingPrice),
+  costPrice: p.costPrice != null ? Number(p.costPrice) : null,
+  mrpPrice: p.mrpPrice != null ? Number(p.mrpPrice) : null,
+  stockQuantity: Number(p.stockQuantity),
+  lowStockThreshold: Number(p.lowStockThreshold),
+  unitSize: p.unitSize != null ? Number(p.unitSize) : null,
+  discountAllowed: p.discountAllowed != null ? Number(p.discountAllowed) : 0,
+  discountReceived: p.discountReceived != null ? Number(p.discountReceived) : 0,
+});
 
+export const getProducts = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 25));
+  const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+  const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+  const categoryId = typeof req.query.categoryId === 'string' ? req.query.categoryId : undefined;
+  const expiryStatus = typeof req.query.expiryStatus === 'string' ? req.query.expiryStatus : undefined;
 
-export const createProduct = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const businessId = req.businessMembership.businessId;
-    const { 
-      name, sku, barcode, categoryId, description, company, expiryDate,
-      mrpPrice, sellingPrice, discountReceived, discountAllowed,
-      costPrice, stockQuantity, lowStockThreshold, unitSize, unit, status 
-    } = req.body;
-
-    const cleanBarcode = barcode?.trim() || null;
-    const cleanSku = sku?.trim() || null;
-    const incomingStock = Number(stockQuantity) || 0;
-
-    let existingProduct = null;
-    
-    // Check if barcode or sku exists for upsert
-    if (cleanBarcode) {
-      existingProduct = await prisma.product.findUnique({ where: { businessId_barcode: { businessId, barcode: cleanBarcode } } });
-    }
-    if (!existingProduct && cleanSku) {
-      existingProduct = await prisma.product.findUnique({ where: { businessId_sku: { businessId, sku: cleanSku } } });
-    }
-
-    if (categoryId) {
-      const cat = await prisma.category.findFirst({ where: { id: categoryId, businessId } });
-      if (!cat) throw ApiError.badRequest('Invalid category');
-    }
-
-    const result = await prisma.$transaction(async (tx) => {
-      let product;
-      if (existingProduct) {
-        // UPSERT: If exists, update stock and other provided details
-        product = await tx.product.update({
-          where: { id: existingProduct.id },
-          data: {
-            name: name || existingProduct.name,
-            categoryId: categoryId || existingProduct.categoryId,
-            description: description !== undefined ? description : existingProduct.description,
-            company: company !== undefined ? company : existingProduct.company,
-            expiryDate: expiryDate ? new Date(expiryDate) : existingProduct.expiryDate,
-            mrpPrice: mrpPrice !== undefined ? mrpPrice : existingProduct.mrpPrice,
-            sellingPrice: sellingPrice !== undefined ? sellingPrice : existingProduct.sellingPrice,
-            discountReceived: discountReceived !== undefined ? discountReceived : existingProduct.discountReceived,
-            discountAllowed: discountAllowed !== undefined ? discountAllowed : existingProduct.discountAllowed,
-            costPrice: costPrice !== undefined ? costPrice : existingProduct.costPrice,
-            stockQuantity: { increment: incomingStock }, // Increase stock
-            lowStockThreshold: lowStockThreshold !== undefined ? lowStockThreshold : existingProduct.lowStockThreshold,
-            unitSize: unitSize !== undefined ? unitSize : existingProduct.unitSize,
-            unit: unit || existingProduct.unit,
-            status: status || existingProduct.status
-          }
-        });
-
-        if (incomingStock > 0) {
-          await tx.inventoryTransaction.create({
-            data: {
-              businessId,
-              productId: product.id,
-              type: 'PURCHASE',
-              quantity: incomingStock,
-              createdById: req.user.id,
-              note: 'Stock received via upsert',
-            }
-          });
+  const where: Prisma.ProductWhereInput = {
+    businessId,
+    ...(status && ['ACTIVE', 'INACTIVE'].includes(status) ? { status: status as any } : {}),
+    ...(categoryId ? { categoryId } : {}),
+    ...(search
+      ? {
+          OR: [
+            { name: { contains: search, mode: 'insensitive' } },
+            { sku: { contains: search, mode: 'insensitive' } },
+            { barcode: { contains: search, mode: 'insensitive' } },
+            { company: { contains: search, mode: 'insensitive' } },
+          ],
         }
-      } else {
-        // CREATE: Check limit first before creating new
-        await checkProductLimit(businessId);
-        
-        product = await tx.product.create({
-          data: {
-            businessId,
-            name, sku: cleanSku, barcode: cleanBarcode, categoryId, description, company,
-            expiryDate: expiryDate ? new Date(expiryDate) : null,
-            mrpPrice, sellingPrice, discountReceived, discountAllowed, costPrice, 
-            stockQuantity: incomingStock, 
-            lowStockThreshold: lowStockThreshold || 0, 
-            unitSize, unit, status
-          },
-        });
+      : {}),
+  };
 
-        if (incomingStock > 0) {
-          await tx.inventoryTransaction.create({
-            data: {
-              businessId,
-              productId: product.id,
-              type: 'OPENING',
-              quantity: incomingStock,
-              createdById: req.user.id,
-              note: 'Initial opening stock',
-            }
-          });
-        }
-      }
-      return product;
-    });
-
-    return ApiResponse.success(res, result, existingProduct ? 'Product stock updated successfully' : 'Product created successfully', existingProduct ? 200 : 201);
-  } catch (error) {
-    next(error);
+  if (expiryStatus === 'EXPIRED') {
+    where.expiryDate = { lt: new Date() };
+  } else if (expiryStatus === 'EXPIRING') {
+    const in30Days = new Date(Date.now() + 30 * 86400_000);
+    where.expiryDate = { gte: new Date(), lte: in30Days };
   }
-};
 
-export const getProducts = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const businessId = req.businessMembership.businessId;
-    const { search, status, categoryId, stockStatus, updatedAfter, expiryStatus } = req.query as any;
-    const page = (req.query.page && req.query.page !== 'undefined') ? Number(req.query.page) : 1;
-    const limit = (req.query.limit && req.query.limit !== 'undefined') ? Number(req.query.limit) : 
-                  (req.query.pageSize && req.query.pageSize !== 'undefined') ? Number(req.query.pageSize) : 50;
-    const sortBy = (req.query.sortBy && req.query.sortBy !== 'undefined') ? (req.query.sortBy as string) : 'name';
-    const sortOrder = (req.query.sortOrder && req.query.sortOrder !== 'undefined') ? (req.query.sortOrder as string) : 'asc';
+  const [rows, total] = await Promise.all([
+    prisma.product.findMany({
+      where,
+      include: { category: { select: { id: true, name: true } } },
+      orderBy: [{ name: 'asc' }],
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+    prisma.product.count({ where }),
+  ]);
 
-    const skip = (page - 1) * limit;
-
-    const where: Prisma.ProductWhereInput = { businessId };
-
-    if (status) where.status = status;
-    if (categoryId) where.categoryId = categoryId;
-    if (updatedAfter) {
-      where.updatedAt = { gt: new Date(updatedAfter) };
-    }
-    
-    if (search) {
-      where.OR = [
-        { name: { contains: search, mode: 'insensitive' } },
-        { sku: { contains: search, mode: 'insensitive' } },
-        { barcode: { contains: search } },
-      ];
-    }
-
-    if (expiryStatus === 'EXPIRING') where.expiryDate = { gte: new Date(), lte: new Date(Date.now() + 30 * 86400000) };
-    if (expiryStatus === 'EXPIRED') where.expiryDate = { lt: new Date() };
-    if (stockStatus) {
-      if (stockStatus === 'OUT_OF_STOCK') {
-        where.stockQuantity = { lte: 0 };
-      }
-    }
-
-    const [total, products] = await Promise.all([
-      prisma.product.count({ where }),
-      prisma.product.findMany({
-        where,
-        include: { category: { select: { name: true } } },
-        orderBy: { [sortBy]: sortOrder },
-        skip,
-        take: limit,
-      })
-    ]);
-
-    return ApiResponse.success(res, {
+  const products = rows.map(serializeProduct);
+  return ApiResponse.success(
+    res,
+    {
       products,
       pagination: {
-        total,
         page,
         limit,
-        totalPages: Math.ceil(total / limit)
-      }
-    });
-  } catch (error) {
-    next(error);
+        total,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      },
+    },
+    'Products loaded'
+  );
+});
+
+export const getProductById = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const product = await prisma.product.findFirst({
+    where: { id: req.params.id, businessId },
+    include: { category: { select: { id: true, name: true } } },
+  });
+  if (!product) throw ApiError.notFound('Product not found');
+  return ApiResponse.success(res, serializeProduct(product));
+});
+
+export const getProductByBarcode = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const code = req.params.barcode?.trim();
+  if (!code) throw ApiError.badRequest('Barcode is required');
+
+  const product = await prisma.product.findFirst({
+    where: {
+      businessId,
+      OR: [{ barcode: code }, { sku: { equals: code, mode: 'insensitive' } }],
+    },
+    include: { category: { select: { id: true, name: true } } },
+  });
+  if (!product) throw ApiError.notFound(`No product matching barcode "${code}"`);
+  return ApiResponse.success(res, serializeProduct(product));
+});
+
+export const getStockValue = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const products = await prisma.product.findMany({
+    where: { businessId, status: 'ACTIVE' },
+    select: { stockQuantity: true, costPrice: true, sellingPrice: true, lowStockThreshold: true, expiryDate: true },
+  });
+
+  let totalCostValue = 0;
+  let totalRetailValue = 0;
+  let lowStockCount = 0;
+  let outOfStockCount = 0;
+  let expiringSoonCount = 0;
+  const now = Date.now();
+  const in30Days = now + 30 * 86400_000;
+
+  for (const p of products) {
+    const qty = Number(p.stockQuantity);
+    const cost = p.costPrice != null ? Number(p.costPrice) : Number(p.sellingPrice);
+    const sell = Number(p.sellingPrice);
+    totalCostValue += qty * cost;
+    totalRetailValue += qty * sell;
+
+    if (qty <= 0) outOfStockCount++;
+    else if (qty <= Math.max(1, Number(p.lowStockThreshold || 5))) lowStockCount++;
+
+    if (p.expiryDate) {
+      const exp = p.expiryDate.getTime();
+      if (exp <= in30Days) expiringSoonCount++;
+    }
   }
-};
 
-export const getProductById = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const businessId = req.businessMembership.businessId;
-    const { id } = req.params;
+  return ApiResponse.success(res, {
+    totalProducts: products.length,
+    totalCostValue: Math.round(totalCostValue * 100) / 100,
+    totalRetailValue: Math.round(totalRetailValue * 100) / 100,
+    potentialProfit: Math.round((totalRetailValue - totalCostValue) * 100) / 100,
+    lowStockCount,
+    outOfStockCount,
+    expiringSoonCount,
+  });
+});
 
-    const product = await prisma.product.findFirst({
-      where: { id, businessId },
-      include: { category: true }
+export const createProduct = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  await checkProductLimit(businessId);
+
+  const data = req.body;
+  const created = await prisma.$transaction(async (tx) => {
+    const prod = await tx.product.create({
+      data: {
+        businessId,
+        categoryId: data.categoryId || null,
+        name: data.name.trim(),
+        sku: data.sku?.trim() || null,
+        barcode: data.barcode?.trim() || null,
+        description: data.description?.trim() || null,
+        company: data.company?.trim() || null,
+        sellingPrice: data.sellingPrice,
+        costPrice: data.costPrice ?? null,
+        mrpPrice: data.mrpPrice ?? null,
+        stockQuantity: data.stockQuantity ?? 0,
+        lowStockThreshold: data.lowStockThreshold ?? 5,
+        unit: data.unit || 'piece',
+        unitSize: data.unitSize ?? null,
+        discountAllowed: data.discountAllowed ?? 0,
+        discountReceived: data.discountReceived ?? 0,
+        expiryDate: data.expiryDate ? new Date(data.expiryDate) : null,
+        status: data.status || 'ACTIVE',
+      },
+      include: { category: { select: { id: true, name: true } } },
     });
 
-    if (!product) throw ApiError.notFound('Product not found');
-    return ApiResponse.success(res, product);
-  } catch (error) {
-    next(error);
-  }
-};
-
-export const getProductByBarcode = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const businessId = req.businessMembership.businessId;
-    const cleanBarcode = req.params.barcode?.trim();
-
-    if (!cleanBarcode) {
-      throw ApiError.badRequest('Barcode is required');
-    }
-
-    const product = await prisma.product.findUnique({
-      where: { businessId_barcode: { businessId, barcode: cleanBarcode } },
-      include: { category: { select: { name: true } } }
-    });
-
-    if (!product) {
-      throw ApiError.notFound('Product not found');
-    }
-
-    // Checking if inactive happens on frontend, or we can flag it here. 
-    // We return it anyway so the frontend can display the "Product Inactive" warning cleanly.
-    return ApiResponse.success(res, product);
-  } catch (error) {
-    next(error);
-  }
-};
-
-export const updateProduct = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const businessId = req.businessMembership.businessId;
-    const { id } = req.params;
-    const { 
-      name, sku, barcode, categoryId, description, company, expiryDate,
-      mrpPrice, sellingPrice, discountReceived, discountAllowed,
-      costPrice, stockQuantity, lowStockThreshold, unitSize, unit, status 
-    } = req.body;
-
-    const cleanBarcode = barcode?.trim() || null;
-    const incomingStock = Number(stockQuantity) || 0;
-
-    const existing = await prisma.product.findFirst({ where: { id, businessId } });
-    if (!existing) throw ApiError.notFound('Product not found');
-
-    if (sku && sku !== existing.sku) {
-      const existingSku = await prisma.product.findUnique({ where: { businessId_sku: { businessId, sku } } });
-      if (existingSku) throw ApiError.badRequest('SKU already exists');
-    }
-    if (cleanBarcode && cleanBarcode !== existing.barcode) {
-      const existingBarcode = await prisma.product.findUnique({ where: { businessId_barcode: { businessId, barcode: cleanBarcode } } });
-      if (existingBarcode) throw ApiError.badRequest('Barcode already exists');
-    }
-    if (categoryId && categoryId !== existing.categoryId) {
-      const cat = await prisma.category.findFirst({ where: { id: categoryId, businessId } });
-      if (!cat) throw ApiError.badRequest('Invalid category');
-    }
-
-    const updated = await prisma.$transaction(async (tx) => {
-      const product = await tx.product.update({
-        where: { id },
+    if (Number(data.stockQuantity) > 0) {
+      await tx.inventoryTransaction.create({
         data: {
-          name, sku, barcode: cleanBarcode, categoryId, description, company,
-          expiryDate: expiryDate ? new Date(expiryDate) : null,
-          mrpPrice, sellingPrice, discountReceived, discountAllowed,
-          costPrice, lowStockThreshold, unitSize, unit, status,
-          ...(incomingStock > 0 ? { stockQuantity: { increment: incomingStock } } : {})
+          businessId,
+          productId: prod.id,
+          type: 'OPENING',
+          quantity: data.stockQuantity,
+          referenceType: 'PRODUCT',
+          referenceId: prod.id,
+          note: 'Initial opening stock',
+          createdById: req.user.id,
         },
       });
+    }
 
-      if (incomingStock > 0) {
-        await tx.inventoryTransaction.create({
-          data: {
-            businessId,
-            productId: product.id,
-            type: 'PURCHASE',
-            quantity: incomingStock,
-            createdById: req.user.id,
-            note: 'Stock received via edit product form',
-          }
-        });
-      }
-
-      return product;
-    });
-
-    return ApiResponse.success(res, updated, incomingStock > 0 ? 'Product and stock updated successfully' : 'Product updated successfully');
-  } catch (error) {
-    next(error);
-  }
-};
-
-export const updateProductStatus = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const businessId = req.businessMembership.businessId;
-    const { id } = req.params;
-    const { status } = req.body;
-
-    const existing = await prisma.product.findFirst({ where: { id, businessId } });
-    if (!existing) throw ApiError.notFound('Product not found');
-
-    const updated = await prisma.product.update({
-      where: { id },
-      data: { status },
-    });
-
-    return ApiResponse.success(res, updated, `Product marked as ${status}`);
-  } catch (error) {
-    next(error);
-  }
-};
-
-export const adjustStock = async (req:Request,res:Response,next:NextFunction)=>{
- try{
-  const businessId=req.businessMembership.businessId,userId=req.user!.id,productId=req.params.id,delta=Number(req.body.quantity),reason=String(req.body.reason||'Manual adjustment').trim();
-  if(!Number.isFinite(delta)||delta===0)throw ApiError.badRequest('Adjustment quantity must be non-zero');
-  if(!['OWNER','ADMIN','MANAGER'].includes(req.businessMembership.role))throw ApiError.forbidden('Management access required');
-  const product=await prisma.product.findFirst({where:{id:productId,businessId}});if(!product)throw ApiError.notFound('Product not found');
-  const updated=await prisma.$transaction(async tx=>{
-   const change=await tx.product.updateMany({where:{id:productId,businessId,...(delta<0?{stockQuantity:{gte:Math.abs(delta)}}:{})},data:{stockQuantity:{increment:delta}}});
-   if(!change.count)throw ApiError.badRequest('Adjustment would make stock negative');
-   await tx.inventoryTransaction.create({data:{businessId,productId,type:'ADJUSTMENT',quantity:delta,referenceType:'MANUAL',createdById:userId,note:reason}});
-   await tx.auditLog.create({data:{businessId,userId,action:'STOCK_ADJUSTMENT',entityType:'PRODUCT',entityId:productId,details:{delta,reason}}});
-   return tx.product.findUnique({where:{id:productId}});
+    return prod;
   });
-  return ApiResponse.success(res,updated,'Stock adjusted');
- }catch(e){next(e)}
-};
 
-export const getStockValue = async(req:Request,res:Response,next:NextFunction)=>{try{const products=await prisma.product.findMany({where:{businessId:req.businessMembership.businessId,status:'ACTIVE'},select:{stockQuantity:true,costPrice:true,sellingPrice:true}});const result=products.reduce((a,p)=>{const q=Number(p.stockQuantity||0);a.units+=q;a.costValue+=q*Number(p.costPrice||0);a.retailValue+=q*Number(p.sellingPrice||0);return a},{units:0,costValue:0,retailValue:0});return ApiResponse.success(res,{...result,productCount:products.length,currency:'LKR'})}catch(e){next(e)}};
+  return ApiResponse.created(res, serializeProduct(created), 'Product created successfully');
+});
+
+export const updateProduct = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const { id } = req.params;
+
+  const existing = await prisma.product.findFirst({ where: { id, businessId } });
+  if (!existing) throw ApiError.notFound('Product not found');
+
+  const data = req.body;
+  const updated = await prisma.product.update({
+    where: { id },
+    data: {
+      ...(data.name !== undefined && { name: data.name.trim() }),
+      ...(data.categoryId !== undefined && { categoryId: data.categoryId || null }),
+      ...(data.sku !== undefined && { sku: data.sku?.trim() || null }),
+      ...(data.barcode !== undefined && { barcode: data.barcode?.trim() || null }),
+      ...(data.description !== undefined && { description: data.description?.trim() || null }),
+      ...(data.company !== undefined && { company: data.company?.trim() || null }),
+      ...(data.sellingPrice !== undefined && { sellingPrice: data.sellingPrice }),
+      ...(data.costPrice !== undefined && { costPrice: data.costPrice }),
+      ...(data.mrpPrice !== undefined && { mrpPrice: data.mrpPrice }),
+      ...(data.lowStockThreshold !== undefined && { lowStockThreshold: data.lowStockThreshold }),
+      ...(data.unit !== undefined && { unit: data.unit }),
+      ...(data.unitSize !== undefined && { unitSize: data.unitSize }),
+      ...(data.discountAllowed !== undefined && { discountAllowed: data.discountAllowed }),
+      ...(data.discountReceived !== undefined && { discountReceived: data.discountReceived }),
+      ...(data.expiryDate !== undefined && { expiryDate: data.expiryDate ? new Date(data.expiryDate) : null }),
+      ...(data.status !== undefined && { status: data.status }),
+    },
+    include: { category: { select: { id: true, name: true } } },
+  });
+
+  return ApiResponse.success(res, serializeProduct(updated), 'Product updated');
+});
+
+export const updateProductStatus = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const { id } = req.params;
+  const { status } = req.body;
+
+  const existing = await prisma.product.findFirst({ where: { id, businessId } });
+  if (!existing) throw ApiError.notFound('Product not found');
+
+  if (status === 'ACTIVE' && existing.status !== 'ACTIVE') {
+    await checkProductLimit(businessId);
+  }
+
+  const updated = await prisma.product.update({
+    where: { id },
+    data: { status },
+  });
+
+  return ApiResponse.success(res, serializeProduct(updated), `Product marked as ${status}`);
+});
+
+export const adjustStock = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const { id } = req.params;
+  const { quantity, type, note } = req.body;
+  const delta = Number(quantity);
+
+  const result = await prisma.$transaction(async (tx) => {
+    const product = await tx.product.findFirst({ where: { id, businessId } });
+    if (!product) throw ApiError.notFound('Product not found');
+
+    const nextStock = Number(product.stockQuantity) + delta;
+    if (nextStock < 0) {
+      throw ApiError.badRequest(`Insufficient stock. Current: ${product.stockQuantity}, Adjustment: ${delta}`);
+    }
+
+    const updated = await tx.product.update({
+      where: { id },
+      data: { stockQuantity: nextStock },
+    });
+
+    await tx.inventoryTransaction.create({
+      data: {
+        businessId,
+        productId: id,
+        type: type || (delta > 0 ? 'ADJUSTMENT' : 'DAMAGE'),
+        quantity: delta,
+        referenceType: 'MANUAL_ADJUSTMENT',
+        referenceId: id,
+        note: note?.trim() || 'Manual stock adjustment',
+        createdById: req.user.id,
+      },
+    });
+
+    return updated;
+  });
+
+  return ApiResponse.success(res, serializeProduct(result), 'Stock adjusted successfully');
+});

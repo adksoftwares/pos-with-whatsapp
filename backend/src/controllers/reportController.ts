@@ -1,196 +1,166 @@
-import { Request, Response, NextFunction } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { Request, Response } from 'express';
+import { prisma } from '../lib/prisma';
 import { ApiResponse } from '../core/ApiResponse';
+import { asyncHandler } from '../core/asyncHandler';
 import { DateTime } from 'luxon';
 
-const prisma = new PrismaClient();
-
-const getBusinessDateRange = (timezone: string, from?: any, to?: any) => {
-  const startDate = from 
-    ? DateTime.fromISO(from as string, { zone: timezone }).startOf('day').toJSDate()
-    : DateTime.now().setZone(timezone).startOf('day').toJSDate();
+const getRange = (timezone: string, from?: any, to?: any) => {
+  const startDate = from
+    ? DateTime.fromISO(String(from), { zone: timezone }).startOf('day').toJSDate()
+    : DateTime.now().setZone(timezone).minus({ days: 6 }).startOf('day').toJSDate();
 
   const endDate = to
-    ? DateTime.fromISO(to as string, { zone: timezone }).endOf('day').toJSDate()
+    ? DateTime.fromISO(String(to), { zone: timezone }).endOf('day').toJSDate()
     : DateTime.now().setZone(timezone).endOf('day').toJSDate();
 
   return { startDate, endDate };
 };
 
-export const getSalesSummary = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const businessId = req.businessMembership.businessId;
-    const { from, to } = req.query;
-    const business = await prisma.business.findUnique({ where: { id: businessId } }); const tz = business?.timezone || "Asia/Colombo"; const { startDate, endDate } = getBusinessDateRange(tz, from, to);
+export const getSalesSummary = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const business = await prisma.business.findUnique({ where: { id: businessId } });
+  const tz = business?.timezone || 'Asia/Colombo';
+  const { startDate, endDate } = getRange(tz, req.query.from, req.query.to);
 
-    const aggregates = await prisma.order.aggregate({
-      where: {
-        businessId,
-        status: 'COMPLETED',
-        completedAt: {
-          gte: startDate,
-          lte: endDate
-        }
-      },
+  const [ordersAgg, itemsAgg, expensesAgg] = await Promise.all([
+    prisma.order.aggregate({
+      where: { businessId, status: 'COMPLETED', completedAt: { gte: startDate, lte: endDate } },
       _count: { id: true },
-      _sum: {
-        grandTotal: true,
-        discountTotal: true,
-        taxTotal: true,
-        subtotal: true
-      }
-    });
+      _sum: { grandTotal: true, discountTotal: true, taxTotal: true, subtotal: true },
+    }),
+    prisma.orderItem.aggregate({
+      where: { order: { businessId, status: 'COMPLETED', completedAt: { gte: startDate, lte: endDate } } },
+      _sum: { quantity: true },
+    }),
+    prisma.expense.aggregate({
+      where: { businessId, expenseDate: { gte: startDate, lte: endDate } },
+      _sum: { amount: true },
+    }),
+  ]);
 
-    const itemsSold = await prisma.orderItem.aggregate({
-      where: {
-        order: {
-          businessId,
-          status: 'COMPLETED',
-          completedAt: { gte: startDate, lte: endDate }
-        }
-      },
-      _sum: { quantity: true }
-    });
+  const orderCount = ordersAgg._count.id;
+  const netSales = Number(ordersAgg._sum.grandTotal || 0);
+  const totalExpenses = Number(expensesAgg._sum.amount || 0);
 
-    const orderCount = aggregates._count.id;
-    const netSales = Number(aggregates._sum.grandTotal || 0);
+  return ApiResponse.success(res, {
+    netSales,
+    orderCount,
+    itemsSold: Number(itemsAgg._sum.quantity || 0),
+    discountTotal: Number(ordersAgg._sum.discountTotal || 0),
+    taxTotal: Number(ordersAgg._sum.taxTotal || 0),
+    subtotal: Number(ordersAgg._sum.subtotal || 0),
+    totalExpenses,
+    netOperatingCashflow: netSales - totalExpenses,
+    averageOrderValue: orderCount > 0 ? netSales / orderCount : 0,
+    period: { from: startDate, to: endDate },
+  });
+});
 
-    return ApiResponse.success(res, {
-      netSales,
-      orderCount,
-      itemsSold: Number(itemsSold._sum.quantity || 0),
-      discountTotal: Number(aggregates._sum.discountTotal || 0),
-      taxTotal: Number(aggregates._sum.taxTotal || 0),
-      subtotal: Number(aggregates._sum.subtotal || 0),
-      averageOrderValue: orderCount > 0 ? netSales / orderCount : 0,
-      period: { from: startDate, to: endDate }
-    });
-  } catch (error) {
-    next(error);
-  }
-};
+export const getPaymentMethodsReport = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const business = await prisma.business.findUnique({ where: { id: businessId } });
+  const tz = business?.timezone || 'Asia/Colombo';
+  const { startDate, endDate } = getRange(tz, req.query.from, req.query.to);
 
-export const getPaymentMethodsReport = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const businessId = req.businessMembership.businessId;
-    const { from, to } = req.query;
-    const business = await prisma.business.findUnique({ where: { id: businessId } }); const tz = business?.timezone || "Asia/Colombo"; const { startDate, endDate } = getBusinessDateRange(tz, from, to);
+  const payments = await prisma.payment.groupBy({
+    by: ['method'],
+    where: {
+      businessId,
+      status: 'PAID',
+      receivedAt: { gte: startDate, lte: endDate },
+    },
+    _sum: { amount: true },
+    _count: { id: true },
+  });
 
-    // Grouping by payment method using Prisma groupBy
-    const payments = await prisma.payment.groupBy({
-      by: ['method'],
-      where: {
-        businessId,
-        status: 'PAID',
-        createdAt: {
-          gte: startDate,
-          lte: endDate
-        }
-      },
-      _sum: {
-        amount: true
-      },
-      _count: {
-        id: true
-      }
-    });
-
-    const report = payments.map(p => ({
+  return ApiResponse.success(
+    res,
+    payments.map((p) => ({
       method: p.method,
       amount: Number(p._sum.amount || 0),
-      count: p._count.id
-    }));
+      count: p._count.id,
+    }))
+  );
+});
 
-    return ApiResponse.success(res, report);
-  } catch (error) {
-    next(error);
-  }
-};
+export const getProductAnalytics = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const business = await prisma.business.findUnique({ where: { id: businessId } });
+  const tz = business?.timezone || 'Asia/Colombo';
+  const { startDate, endDate } = getRange(tz, req.query.from, req.query.to);
 
-export const getProductAnalytics = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const businessId = req.businessMembership.businessId;
-    const { from, to, sort = 'revenue_desc' } = req.query;
-    const business = await prisma.business.findUnique({ where: { id: businessId } }); const tz = business?.timezone || "Asia/Colombo"; const { startDate, endDate } = getBusinessDateRange(tz, from, to);
-    const role = req.businessMembership.role;
-
-    // We only aggregate completed orders
-    const items = await prisma.orderItem.groupBy({
-      by: ['productId', 'productName', 'sku'],
-      where: {
-        order: {
-          businessId,
-          status: 'COMPLETED',
-          completedAt: { gte: startDate, lte: endDate }
-        }
+  const items = await prisma.orderItem.findMany({
+    where: {
+      order: {
+        businessId,
+        status: 'COMPLETED',
+        completedAt: { gte: startDate, lte: endDate },
       },
-      _sum: {
-        quantity: true,
-        lineTotal: true
-      },
-      _count: {
-        orderId: true
-      }
-    });
+    },
+    select: {
+      productId: true,
+      productName: true,
+      sku: true,
+      quantity: true,
+      lineTotal: true,
+      costPrice: true,
+    },
+  });
 
-    let formatted = items.map(item => ({
+  const grouped = new Map<string, { productId: string | null; productName: string; sku: string | null; quantitySold: number; revenue: number; estimatedCost: number }>();
+
+  for (const item of items) {
+    const key = item.productId || item.productName;
+    const prev = grouped.get(key) || {
       productId: item.productId,
       productName: item.productName,
       sku: item.sku,
-      quantitySold: Number(item._sum.quantity || 0),
-      revenue: Number(item._sum.lineTotal || 0),
-      orderCount: item._count.orderId,
-    }));
-
-    // Sorting
-    if (sort === 'qty_desc') formatted.sort((a, b) => b.quantitySold - a.quantitySold);
-    else if (sort === 'qty_asc') formatted.sort((a, b) => a.quantitySold - b.quantitySold);
-    else if (sort === 'revenue_desc') formatted.sort((a, b) => b.revenue - a.revenue);
-    else if (sort === 'revenue_asc') formatted.sort((a, b) => a.revenue - b.revenue);
-
-    return ApiResponse.success(res, formatted);
-  } catch (error) {
-    next(error);
+      quantitySold: 0,
+      revenue: 0,
+      estimatedCost: 0,
+    };
+    const qty = Number(item.quantity);
+    prev.quantitySold += qty;
+    prev.revenue += Number(item.lineTotal);
+    prev.estimatedCost += (item.costPrice != null ? Number(item.costPrice) : 0) * qty;
+    grouped.set(key, prev);
   }
-};
 
-export const getSalesByDate = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const businessId = req.businessMembership.businessId;
-    const { from, to } = req.query;
-    const business = await prisma.business.findUnique({ where: { id: businessId } }); const tz = business?.timezone || "Asia/Colombo"; const { startDate, endDate } = getBusinessDateRange(tz, from, to);
+  const results = Array.from(grouped.values())
+    .map((r) => ({
+      ...r,
+      profit: r.estimatedCost > 0 ? r.revenue - r.estimatedCost : null,
+    }))
+    .sort((a, b) => b.revenue - a.revenue);
 
-    // Naive raw query for grouping by date (PostgreSQL specific date truncation)
-    // To remain ORM agnostic and safely handle different DBs, we'll pull minimal data and group in memory 
-    // since this is a date-bounded query anyway.
-    
-    const orders = await prisma.order.findMany({
-      where: {
-        businessId,
-        status: 'COMPLETED',
-        completedAt: { gte: startDate, lte: endDate }
-      },
-      select: {
-        completedAt: true,
-        grandTotal: true
-      }
-    });
+  return ApiResponse.success(res, results);
+});
 
-    const dailyMap = new Map<string, { date: string, sales: number, orders: number }>();
+export const getSalesByDate = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const business = await prisma.business.findUnique({ where: { id: businessId } });
+  const tz = business?.timezone || 'Asia/Colombo';
+  const { startDate, endDate } = getRange(tz, req.query.from, req.query.to);
 
-    orders.forEach(order => {
-      if (!order.completedAt) return;
-      const dateStr = DateTime.fromJSDate(order.completedAt).setZone(tz).toISODate() || '';
-      const existing = dailyMap.get(dateStr) || { date: dateStr, sales: 0, orders: 0 };
-      existing.sales += Number(order.grandTotal);
-      existing.orders += 1;
-      dailyMap.set(dateStr, existing);
-    });
+  const orders = await prisma.order.findMany({
+    where: {
+      businessId,
+      status: 'COMPLETED',
+      completedAt: { gte: startDate, lte: endDate },
+    },
+    select: { completedAt: true, grandTotal: true },
+    orderBy: { completedAt: 'asc' },
+  });
 
-    const result = Array.from(dailyMap.values()).sort((a, b) => a.date.localeCompare(b.date));
-
-    return ApiResponse.success(res, result);
-  } catch (error) {
-    next(error);
+  const daily = new Map<string, { date: string; sales: number; orders: number }>();
+  for (const o of orders) {
+    if (!o.completedAt) continue;
+    const dayKey = DateTime.fromJSDate(o.completedAt).setZone(tz).toISODate() || '';
+    const entry = daily.get(dayKey) || { date: dayKey, sales: 0, orders: 0 };
+    entry.sales += Number(o.grandTotal);
+    entry.orders += 1;
+    daily.set(dayKey, entry);
   }
-};
+
+  return ApiResponse.success(res, Array.from(daily.values()));
+});

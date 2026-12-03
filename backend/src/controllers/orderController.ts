@@ -1,61 +1,68 @@
-import { Request, Response, NextFunction } from 'express';
-import { PrismaClient, Prisma } from '@prisma/client';
+import { Request, Response } from 'express';
+import { prisma } from '../lib/prisma';
 import { ApiError } from '../core/ApiError';
 import { ApiResponse } from '../core/ApiResponse';
+import { asyncHandler } from '../core/asyncHandler';
+import { calculateLinePricing, calculateOrderSummary, roundCurrency } from '../utils/pricing';
+import { Prisma } from '@prisma/client';
 
-const prisma = new PrismaClient();
-
-// Helper to validate and calculate order structure securely
-const buildValidatedOrder = async (
-  businessId: string, 
-  items: any[], 
-  orderDiscountAmount: number
-) => {
+async function validateAndPriceCart(
+  tx: Prisma.TransactionClient | typeof prisma,
+  businessId: string,
+  items: any[],
+  orderDiscountAmount = 0,
+  orderDiscountPercent = 0,
+  customerId?: string | null
+) {
   if (!items || !Array.isArray(items) || items.length === 0) {
     throw ApiError.badRequest('Cart is empty or invalid.');
   }
 
-  const productIds = items.map((i: any) => i.productId);
-  
-  const products = await prisma.product.findMany({
-    where: { id: { in: productIds }, businessId }
+  if (customerId) {
+    const customer = await tx.customer.findFirst({ where: { id: customerId, businessId } });
+    if (!customer) throw ApiError.badRequest('Selected customer does not belong to this store.');
+  }
+
+  const productIds = Array.from(new Set(items.map((i) => i.productId)));
+  const products = await tx.product.findMany({
+    where: { id: { in: productIds }, businessId },
   });
+  const productMap = new Map(products.map((p) => [p.id, p]));
 
-  const productMap = new Map(products.map(p => [p.id, p]));
-
-  let subtotal = 0;
-  let totalItems = 0;
-  let totalQuantity = 0;
-
-  const validatedItems = items.map((item: any) => {
-    const product = productMap.get(item.productId);
-    
-    if (!product) {
-      throw ApiError.badRequest(`Product ID ${item.productId} not found.`);
-    }
-
-    if (product.status !== 'ACTIVE') {
-      throw ApiError.badRequest(`Product ${product.name} is inactive and cannot be sold.`);
-    }
-
+  // Aggregate requested quantities per product to enforce stock even if split across rows
+  const requestedTotals = new Map<string, number>();
+  for (const item of items) {
     const qty = Number(item.quantity);
-    if (isNaN(qty) || qty <= 0) {
-      throw ApiError.badRequest(`Invalid quantity for product ${product.name}.`);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      throw ApiError.badRequest('All item quantities must be positive numbers.');
     }
+    requestedTotals.set(item.productId, (requestedTotals.get(item.productId) || 0) + qty);
+  }
 
-    if (qty > Number(product.stockQuantity)) {
-      throw ApiError.badRequest(`Insufficient stock for ${product.name}. Available: ${product.stockQuantity}, Requested: ${qty}`);
+  for (const [productId, totalReq] of requestedTotals.entries()) {
+    const product = productMap.get(productId);
+    if (!product) throw ApiError.badRequest(`Product ${productId} not found.`);
+    if (product.status !== 'ACTIVE') throw ApiError.badRequest(`${product.name} is inactive and cannot be sold.`);
+    if (totalReq > Number(product.stockQuantity)) {
+      throw ApiError.badRequest(
+        `Insufficient stock for ${product.name}. Available: ${Number(product.stockQuantity)}, Requested: ${totalReq}`
+      );
     }
+  }
+
+  let totalQuantity = 0;
+  const validatedItems = items.map((item) => {
+    const product = productMap.get(item.productId)!;
+    const qty = Number(item.quantity);
+    totalQuantity += qty;
 
     const unitPrice = Number(product.sellingPrice);
-    const lineDiscount = Number(item.lineDiscount) || 0;
-    
-    const grossLineTotal = unitPrice * qty;
-    const netLineTotal = Math.max(0, grossLineTotal - lineDiscount);
-
-    subtotal += netLineTotal;
-    totalItems += 1;
-    totalQuantity += qty;
+    const pricing = calculateLinePricing({
+      unitPrice,
+      quantity: qty,
+      lineDiscount: item.lineDiscount,
+      lineDiscountPercent: item.lineDiscountPercent,
+    });
 
     return {
       productId: product.id,
@@ -65,340 +72,338 @@ const buildValidatedOrder = async (
       company: product.company,
       unit: product.unit,
       unitPrice,
-      costPrice: product.costPrice ? Number(product.costPrice) : null,
+      costPrice: product.costPrice != null ? Number(product.costPrice) : null,
       quantity: qty,
-      lineDiscount,
-      netLineTotal,
-      stockAvailable: Number(product.stockQuantity)
+      grossTotal: pricing.grossTotal,
+      lineDiscount: pricing.lineDiscount,
+      netLineTotal: pricing.netLineTotal,
+      lineTotal: pricing.netLineTotal,
+      stockAvailable: Number(product.stockQuantity),
     };
   });
 
-  const discountAmount = Math.max(0, Number(orderDiscountAmount) || 0);
-  if (discountAmount > subtotal) {
-    throw ApiError.badRequest('Discount cannot exceed subtotal.');
-  }
-
-  const tax = 0; 
-  const grandTotal = subtotal - discountAmount + tax;
+  const summary = calculateOrderSummary(validatedItems, orderDiscountAmount, orderDiscountPercent);
 
   return {
     validatedItems,
-    subtotal,
-    discountAmount,
-    tax,
-    grandTotal,
-    totalItems,
-    totalQuantity
+    totalItems: validatedItems.length,
+    totalQuantity: roundCurrency(totalQuantity),
+    ...summary,
   };
-};
+}
 
-export const previewOrder = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const businessId = req.businessMembership.businessId;
-    const { items, orderDiscountAmount, customerId } = req.body;
-    
-    if (customerId && !(await prisma.customer.findFirst({ where: { id: customerId, businessId } }))) throw ApiError.badRequest('Customer does not belong to this business');
-    const validatedOrder = await buildValidatedOrder(businessId, items, orderDiscountAmount);
+const serializeOrder = (o: any) => ({
+  ...o,
+  subtotal: Number(o.subtotal),
+  discountTotal: Number(o.discountTotal),
+  taxTotal: Number(o.taxTotal),
+  grandTotal: Number(o.grandTotal),
+  items: (o.items || []).map((it: any) => ({
+    ...it,
+    quantity: Number(it.quantity),
+    unitPrice: Number(it.unitPrice),
+    costPrice: it.costPrice != null ? Number(it.costPrice) : null,
+    lineDiscount: Number(it.lineDiscount),
+    lineTotal: Number(it.lineTotal),
+  })),
+  payments: (o.payments || []).map((p: any) => ({
+    ...p,
+    amount: Number(p.amount),
+    cashTendered: p.cashTendered != null ? Number(p.cashTendered) : null,
+    changeGiven: p.changeGiven != null ? Number(p.changeGiven) : null,
+  })),
+});
 
-    return ApiResponse.success(res, {
-      items: validatedOrder.validatedItems,
-      subtotal: validatedOrder.subtotal,
-      orderDiscount: validatedOrder.discountAmount,
-      tax: validatedOrder.tax,
-      grandTotal: validatedOrder.grandTotal,
-      totalItems: validatedOrder.totalItems,
-      totalQuantity: validatedOrder.totalQuantity
-    }, 'Cart validated successfully');
+export const previewOrder = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const { items, orderDiscountAmount, orderDiscountPercent, customerId } = req.body;
 
-  } catch (error) {
-    next(error);
+  const validated = await validateAndPriceCart(
+    prisma,
+    businessId,
+    items,
+    orderDiscountAmount,
+    orderDiscountPercent,
+    customerId
+  );
+
+  return ApiResponse.success(
+    res,
+    {
+      items: validated.validatedItems,
+      subtotal: validated.subtotal,
+      orderDiscount: validated.orderDiscount,
+      discountAmount: validated.orderDiscount,
+      tax: validated.tax,
+      grandTotal: validated.grandTotal,
+      totalItems: validated.totalItems,
+      totalQuantity: validated.totalQuantity,
+      loyaltyPointsEarned: validated.loyaltyPointsEarned,
+    },
+    'Cart validated successfully'
+  );
+});
+
+export const createOrder = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const cashierId = req.user.id;
+  const clientTransactionId =
+    (req.headers['x-idempotency-key'] as string) || req.body.clientTransactionId || undefined;
+
+  if (clientTransactionId) {
+    const existing = await prisma.order.findUnique({
+      where: { clientTransactionId },
+      include: { items: true, payments: true, business: true, cashier: { select: { id: true, name: true } }, customer: true },
+    });
+    if (existing) {
+      return ApiResponse.success(res, serializeOrder(existing), 'Order already processed');
+    }
   }
-};
 
-const generateOrderNumber = () => {
-  const date = new Date();
-  const datePart = `${date.getFullYear()}${(date.getMonth()+1).toString().padStart(2, '0')}${date.getDate().toString().padStart(2, '0')}`;
-  const random = Math.random().toString(36).substring(2, 7).toUpperCase();
-  return `INV-${datePart}-${random}`;
-};
+  const {
+    items,
+    orderDiscountAmount,
+    orderDiscountPercent,
+    paymentMethod,
+    amountTendered,
+    referenceNumber,
+    customerId,
+  } = req.body;
 
-export const createOrder = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const businessId = req.businessMembership.businessId;
-    const cashierId = req.user.id;
-    const { items, orderDiscountAmount, paymentMethod, amountTendered, referenceNumber, customerId } = req.body;
-    const idempotencyKey = req.headers['x-idempotency-key'] as string;
+  const createdOrder = await prisma.$transaction(async (tx) => {
+    const priced = await validateAndPriceCart(
+      tx,
+      businessId,
+      items,
+      orderDiscountAmount,
+      orderDiscountPercent,
+      customerId
+    );
 
-    if (!idempotencyKey) {
-      throw ApiError.badRequest('Missing X-Idempotency-Key header');
+    const paidAmount = paymentMethod === 'CASH' && amountTendered != null
+      ? Number(amountTendered)
+      : priced.grandTotal;
+
+    if (paymentMethod === 'CASH' && paidAmount < priced.grandTotal) {
+      throw ApiError.badRequest(
+        `Insufficient cash tendered. Due: ${priced.grandTotal.toFixed(2)}, Received: ${paidAmount.toFixed(2)}`
+      );
     }
 
-    // Idempotency check: Return existing order if already processed
-    const existingOrder = await prisma.order.findUnique({
-      where: { clientTransactionId: idempotencyKey },
-      include: { items: { include: { product: { select: { company: true } } } }, payments: true }
+    const changeGiven = paymentMethod === 'CASH'
+      ? roundCurrency(Math.max(0, paidAmount - priced.grandTotal))
+      : 0;
+
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const todayCount = await tx.order.count({
+      where: { businessId, createdAt: { gte: todayStart } },
+    });
+    const dateStamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const suffix = String(todayCount + 1).padStart(4, '0');
+    const orderNumber = `INV-${dateStamp}-${suffix}`;
+
+    const order = await tx.order.create({
+      data: {
+        businessId,
+        clientTransactionId,
+        orderNumber,
+        status: 'COMPLETED',
+        subtotal: priced.subtotal,
+        discountTotal: priced.orderDiscount,
+        taxTotal: priced.tax,
+        grandTotal: priced.grandTotal,
+        paymentStatus: 'PAID',
+        cashierId,
+        customerId: customerId || null,
+        completedAt: new Date(),
+      },
     });
 
-    if (existingOrder) {
-      return ApiResponse.success(res, existingOrder, 'Order processed successfully');
-    }
-
-    if (customerId) { const customer = await prisma.customer.findFirst({ where: { id: String(customerId), businessId } }); if (!customer) throw ApiError.badRequest('Customer does not belong to this business'); }
-    const validatedOrder = await buildValidatedOrder(businessId, items, orderDiscountAmount);
-
-    const paymentAmount = validatedOrder.grandTotal;
-    const tendered = Number(amountTendered);
-    
-    if (paymentMethod === 'CASH') {
-      if (isNaN(tendered) || tendered < paymentAmount) {
-        throw ApiError.badRequest(`Insufficient cash. Required: ${paymentAmount}, Provided: ${tendered}`);
-      }
-    }
-
-    const changeGiven = paymentMethod === 'CASH' ? tendered - paymentAmount : 0;
-
-    const result = await prisma.$transaction(async (tx) => {
-      // Re-verify stock inside transaction
-      for (const item of validatedOrder.validatedItems) {
-        const p = await tx.product.findUnique({ where: { id: item.productId } });
-        if (!p || Number(p.stockQuantity) < item.quantity) {
-          throw ApiError.badRequest(`Stock changed during checkout for ${item.name}. Please retry.`);
-        }
-      }
-
-      // 1. Create Order
-      const order = await tx.order.create({
-        data: {
-          businessId,
-          clientTransactionId: idempotencyKey,
-          orderNumber: generateOrderNumber(),
-          status: 'COMPLETED',
-          subtotal: validatedOrder.subtotal,
-          discountTotal: validatedOrder.discountAmount,
-          taxTotal: validatedOrder.tax,
-          grandTotal: paymentAmount,
-          paymentStatus: 'PAID',
-          cashierId,
-          customerId: customerId || null,
-          completedAt: new Date()
-        }
-      });
-
-      // 2. Create Order Items
-      const orderItemsData = validatedOrder.validatedItems.map(item => ({
+    await tx.orderItem.createMany({
+      data: priced.validatedItems.map((vi) => ({
         orderId: order.id,
-        productId: item.productId,
-        productName: item.name,
-        sku: item.sku,
-        barcode: item.barcode,
-          
-        unit: item.unit,
-        quantity: item.quantity,
-        unitPrice: item.unitPrice,
-        
-        lineDiscount: item.lineDiscount,
-        lineTotal: item.netLineTotal,
-      }));
-
-      await tx.orderItem.createMany({ data: orderItemsData });
-
-      // 3. Create Payment
-      await tx.payment.create({
-        data: {
-          businessId,
-          orderId: order.id,
-          method: paymentMethod as any,
-          amount: paymentAmount,
-          status: 'PAID',
-          referenceNumber: referenceNumber || null,
-          cashTendered: paymentMethod === 'CASH' ? tendered : paymentAmount,
-          changeGiven: changeGiven,
-          createdById: cashierId
-        }
-      });
-
-      // 4. Update Stock & Create Inventory Movements
-      for (const item of validatedOrder.validatedItems) {
-        // Concurrency-safe: only decrement if enough stock remains (race condition guard)
-        const updated = await tx.product.updateMany({
-          where: { 
-            id: item.productId,
-            businessId,
-            stockQuantity: { gte: item.quantity }
-          },
-          data: {
-            stockQuantity: { decrement: item.quantity }
-          }
-        });
-
-        if (updated.count === 0) {
-          throw ApiError.badRequest(`Insufficient stock for ${item.name}. Another sale may have just reduced the stock.`);
-        }
-
-        await tx.inventoryTransaction.create({
-          data: {
-            businessId,
-            productId: item.productId,
-            type: 'SALE',
-            quantity: -item.quantity, // Negative for sale deduction
-            referenceType: 'ORDER',
-            referenceId: order.id,
-            createdById: cashierId,
-            note: `Sold in ${order.orderNumber}`
-          }
-        });
-      }
-
-
-
-      // Update customer lifetime value and reward points when the sale is linked.
-      if (customerId) await tx.customer.update({ where: { id: String(customerId) }, data: { totalSpent: { increment: paymentAmount }, loyaltyPoints: { increment: Math.floor(paymentAmount / 100) } } });
-
-      // 5. Create Audit Event
-      await tx.auditLog.create({
-        data: {
-          businessId,
-          userId: cashierId,
-          action: 'SALE_COMPLETED',
-          entityType: 'ORDER',
-          entityId: order.id,
-          details: {
-            orderNumber: order.orderNumber,
-            grandTotal: paymentAmount,
-            paymentMethod
-          }
-        }
-      });
-
-      return order;
-    }, {
-      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-      maxWait: 5000,
-      timeout: 10000,
+        productId: vi.productId,
+        productName: vi.name,
+        sku: vi.sku,
+        barcode: vi.barcode,
+        company: vi.company,
+        unit: vi.unit,
+        quantity: vi.quantity,
+        unitPrice: vi.unitPrice,
+        costPrice: vi.costPrice,
+        lineDiscount: vi.lineDiscount,
+        lineTotal: vi.netLineTotal,
+      })),
     });
 
-    return ApiResponse.success(res, result, 'Sale completed successfully');
+    await tx.payment.create({
+      data: {
+        businessId,
+        orderId: order.id,
+        method: paymentMethod,
+        amount: priced.grandTotal,
+        cashTendered: paymentMethod === 'CASH' ? paidAmount : null,
+        changeGiven: paymentMethod === 'CASH' ? changeGiven : null,
+        status: 'PAID',
+        referenceNumber: referenceNumber || null,
+        createdById: cashierId,
+      },
+    });
 
-  } catch (error) {
-    next(error);
-  }
-};
+    // Deduct stock atomically and log inventory ledger
+    for (const vi of priced.validatedItems) {
+      const updated = await tx.product.updateMany({
+        where: {
+          id: vi.productId,
+          businessId,
+          stockQuantity: { gte: vi.quantity },
+        },
+        data: {
+          stockQuantity: { decrement: vi.quantity },
+        },
+      });
+      if (updated.count === 0) {
+        throw ApiError.conflict(`Concurrent stock depletion for ${vi.name}. Please retry.`);
+      }
 
-export const getReceipt = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const businessId = req.businessMembership.businessId;
-    const { id } = req.params;
+      await tx.inventoryTransaction.create({
+        data: {
+          businessId,
+          productId: vi.productId,
+          type: 'SALE',
+          quantity: -vi.quantity,
+          referenceType: 'ORDER',
+          referenceId: order.id,
+          note: `POS Sale ${orderNumber}`,
+          createdById: cashierId,
+        },
+      });
+    }
 
-    const order = await prisma.order.findFirst({
-      where: { id, businessId },
+    if (customerId) {
+      await tx.customer.update({
+        where: { id: customerId },
+        data: {
+          totalSpent: { increment: priced.grandTotal },
+          loyaltyPoints: { increment: priced.loyaltyPointsEarned },
+        },
+      });
+    }
+
+    await tx.auditLog.create({
+      data: {
+        businessId,
+        userId: cashierId,
+        action: 'CREATE_ORDER',
+        entityType: 'ORDER',
+        entityId: order.id,
+        details: { orderNumber, grandTotal: priced.grandTotal, paymentMethod },
+      },
+    });
+
+    return tx.order.findUnique({
+      where: { id: order.id },
       include: {
         items: true,
         payments: true,
-        business: {
-          select: {
-            name: true,
-            phone: true,
-            email: true,
-            address: true,
-            city: true,
-            country: true,
-            settings: true
-          }
-        },
-        cashier: {
-          select: { name: true }
-        }
-      }
+        business: true,
+        cashier: { select: { id: true, name: true } },
+        customer: true,
+      },
     });
+  });
 
-    if (!order) {
-      throw ApiError.notFound('Order not found');
-    }
+  return ApiResponse.created(res, serializeOrder(createdOrder), 'Sale completed successfully');
+});
 
-    return ApiResponse.success(res, order);
-  } catch (error) {
-    next(error);
-  }
-};
+export const getOrders = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const limit = Math.min(100, Math.max(1, Number(req.query.pageSize || req.query.limit) || 20));
+  const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+  const status = typeof req.query.status === 'string' ? req.query.status : undefined;
 
-
-export const getOrders = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const businessId = req.businessMembership.businessId;
-    const { 
-      page = '1', 
-      pageSize = '25', 
-      search, 
-      from, 
-      to, 
-      paymentMethod, 
-      paymentStatus, 
-      orderStatus, 
-      cashierId 
-    } = req.query;
-
-    const pageNum = Math.max(1, Number(page) || 1);
-    const pageSizeNum = Math.min(100, Math.max(1, Number(pageSize) || 25)); // max 100 per page
-    const skip = (pageNum - 1) * pageSizeNum;
-    const take = pageSizeNum;
-
-    const where: any = { businessId };
-
-    if (search) {
-      where.orderNumber = { contains: String(search), mode: 'insensitive' };
-    }
-
-    if (from || to) {
-      where.createdAt = {};
-      if (from) where.createdAt.gte = new Date(String(from));
-      if (to) where.createdAt.lte = new Date(String(to));
-    }
-
-    if (paymentStatus) {
-      where.paymentStatus = String(paymentStatus);
-    }
-
-    if (orderStatus) {
-      where.status = String(orderStatus);
-    }
-
-    if (cashierId) {
-      where.cashierId = String(cashierId);
-    }
-
-    if (paymentMethod) {
-      where.payments = {
-        some: {
-          method: String(paymentMethod)
+  const where: Prisma.OrderWhereInput = {
+    businessId,
+    ...(status ? { status: status as any } : {}),
+    ...(search
+      ? {
+          OR: [
+            { orderNumber: { contains: search, mode: 'insensitive' } },
+            { customer: { name: { contains: search, mode: 'insensitive' } } },
+            { customer: { phone: { contains: search, mode: 'insensitive' } } },
+          ],
         }
-      };
-    }
+      : {}),
+  };
 
-    const [orders, total] = await Promise.all([
-      prisma.order.findMany({
-        where,
-        skip,
-        take,
-        orderBy: { createdAt: 'desc' },
-        include: {
-          cashier: { select: { name: true } },
-          payments: { select: { method: true, amount: true } }
-        }
-      }),
-      prisma.order.count({ where })
-    ]);
+  const [orders, total] = await Promise.all([
+    prisma.order.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+      include: {
+        cashier: { select: { id: true, name: true } },
+        customer: { select: { id: true, name: true, phone: true } },
+        payments: { select: { method: true, amount: true, status: true, cashTendered: true, changeGiven: true } },
+        _count: { select: { items: true } },
+        saleReturn: { select: { id: true, amount: true } },
+      },
+    }),
+    prisma.order.count({ where }),
+  ]);
 
-    return ApiResponse.success(res, {
-      data: orders,
+  return ApiResponse.success(
+    res,
+    {
+      orders: orders.map(serializeOrder),
       pagination: {
-        page: pageNum,
-        pageSize: pageSizeNum,
+        page,
+        limit,
         total,
-        totalPages: Math.ceil(total / pageSizeNum)
-      }
-    });
-  } catch (error) {
-    next(error);
-  }
-};
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      },
+    },
+    'Sales history loaded'
+  );
+});
 
+export const getOrderById = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const order = await prisma.order.findFirst({
+    where: { id: req.params.id, businessId },
+    include: {
+      items: true,
+      payments: true,
+      business: true,
+      cashier: { select: { id: true, name: true, email: true } },
+      customer: true,
+      saleReturn: true,
+    },
+  });
+
+  if (!order) throw ApiError.notFound('Order not found');
+  return ApiResponse.success(res, serializeOrder(order));
+});
+
+export const getReceipt = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const order = await prisma.order.findFirst({
+    where: {
+      businessId,
+      OR: [{ id: req.params.id }, { clientTransactionId: req.params.id }, { orderNumber: req.params.id }],
+    },
+    include: {
+      items: true,
+      payments: true,
+      business: { include: { settings: true } },
+      cashier: { select: { id: true, name: true } },
+      customer: true,
+    },
+  });
+
+  if (!order) throw ApiError.notFound('Receipt not found');
+  return ApiResponse.success(res, serializeOrder(order));
+});

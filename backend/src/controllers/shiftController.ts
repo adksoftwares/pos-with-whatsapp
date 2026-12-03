@@ -1,4 +1,143 @@
-import{Request,Response,NextFunction}from'express';import{PrismaClient}from'@prisma/client';import{ApiError}from'../core/ApiError';import{ApiResponse}from'../core/ApiResponse';const db=new PrismaClient();
-export const current=async(req:Request,res:Response,next:NextFunction)=>{try{return ApiResponse.success(res,await db.cashShift.findFirst({where:{businessId:req.businessMembership.businessId,cashierId:req.user!.id,status:'OPEN'},orderBy:{openedAt:'desc'}}))}catch(e){next(e)}};
-export const open=async(req:Request,res:Response,next:NextFunction)=>{try{const b=req.businessMembership.businessId,u=req.user!.id,amount=Number(req.body.openingCash||0);if(!Number.isFinite(amount)||amount<0)throw ApiError.badRequest('Opening float must be zero or greater');const existing=await db.cashShift.findFirst({where:{businessId:b,cashierId:u,status:'OPEN'}});if(existing)throw ApiError.badRequest('You already have an open shift');return ApiResponse.success(res,await db.cashShift.create({data:{businessId:b,cashierId:u,openingCash:amount}}),'Shift opened',201)}catch(e){next(e)}};
-export const close=async(req:Request,res:Response,next:NextFunction)=>{try{const b=req.businessMembership.businessId,u=req.user!.id,shift=await db.cashShift.findFirst({where:{id:req.params.id,businessId:b,cashierId:u,status:'OPEN'}});if(!shift)throw ApiError.notFound('Open shift not found');const actual=Number(req.body.closingCash);if(!Number.isFinite(actual)||actual<0)throw ApiError.badRequest('Closing cash is required');const expected=Number(shift.openingCash)+Number((await db.payment.aggregate({where:{businessId:b,createdById:u,method:'CASH',status:'PAID',createdAt:{gte:shift.openedAt,...(shift.closedAt?{lte:shift.closedAt}:{})}},_sum:{cashTendered:true}}))._sum.cashTendered||0);return ApiResponse.success(res,await db.cashShift.update({where:{id:shift.id},data:{status:'CLOSED',closedAt:new Date(),closingCash:actual,expectedCash:expected,variance:actual-expected,notes:req.body.notes||null}}),'Shift closed')}catch(e){next(e)}};
+import { Request, Response } from 'express';
+import { prisma } from '../lib/prisma';
+import { ApiError } from '../core/ApiError';
+import { ApiResponse } from '../core/ApiResponse';
+import { asyncHandler } from '../core/asyncHandler';
+import { roundCurrency } from '../utils/pricing';
+
+async function computeShiftCashSales(businessId: string, cashierId: string, openedAt: Date, closedAt?: Date | null) {
+  const cashAgg = await prisma.payment.aggregate({
+    where: {
+      businessId,
+      createdById: cashierId,
+      method: 'CASH',
+      status: 'PAID',
+      receivedAt: {
+        gte: openedAt,
+        ...(closedAt ? { lte: closedAt } : {}),
+      },
+    },
+    _sum: { amount: true },
+  });
+  return roundCurrency(Number(cashAgg._sum.amount || 0));
+}
+
+export const getCurrentShift = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const cashierId = req.user.id;
+
+  const activeShift = await prisma.cashShift.findFirst({
+    where: { businessId, cashierId, status: 'OPEN' },
+    orderBy: { openedAt: 'desc' },
+    include: { cashier: { select: { id: true, name: true } } },
+  });
+
+  if (!activeShift) {
+    return ApiResponse.success(res, null, 'No active cash shift open');
+  }
+
+  const cashSales = await computeShiftCashSales(businessId, cashierId, activeShift.openedAt);
+  const openingCash = Number(activeShift.openingCash);
+  const expectedCash = roundCurrency(openingCash + cashSales);
+
+  return ApiResponse.success(res, {
+    ...activeShift,
+    openingCash,
+    cashSales,
+    expectedCash,
+  });
+});
+
+export const listShifts = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const shifts = await prisma.cashShift.findMany({
+    where: { businessId },
+    orderBy: { openedAt: 'desc' },
+    take: 30,
+    include: { cashier: { select: { id: true, name: true } } },
+  });
+
+  return ApiResponse.success(
+    res,
+    shifts.map((s) => ({
+      ...s,
+      openingCash: Number(s.openingCash),
+      closingCash: s.closingCash != null ? Number(s.closingCash) : null,
+      expectedCash: s.expectedCash != null ? Number(s.expectedCash) : null,
+      variance: s.variance != null ? Number(s.variance) : null,
+    }))
+  );
+});
+
+export const openShift = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const cashierId = req.user.id;
+  const { openingCash, notes } = req.body;
+
+  const existingOpen = await prisma.cashShift.findFirst({
+    where: { businessId, cashierId, status: 'OPEN' },
+  });
+  if (existingOpen) {
+    throw ApiError.conflict('You already have an open shift. Please close it before opening a new one.');
+  }
+
+  const shift = await prisma.cashShift.create({
+    data: {
+      businessId,
+      cashierId,
+      status: 'OPEN',
+      openingCash: roundCurrency(Number(openingCash || 0)),
+      notes: notes?.trim() || null,
+    },
+    include: { cashier: { select: { id: true, name: true } } },
+  });
+
+  return ApiResponse.created(
+    res,
+    { ...shift, openingCash: Number(shift.openingCash), cashSales: 0, expectedCash: Number(shift.openingCash) },
+    'Cash shift opened'
+  );
+});
+
+export const closeShift = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const { id } = req.params;
+  const { closingCash, notes } = req.body;
+
+  const shift = await prisma.cashShift.findFirst({
+    where: { id, businessId, status: 'OPEN' },
+  });
+  if (!shift) throw ApiError.notFound('Open shift not found');
+
+  const closedAt = new Date();
+  const cashSales = await computeShiftCashSales(businessId, shift.cashierId, shift.openedAt, closedAt);
+  const expectedCash = roundCurrency(Number(shift.openingCash) + cashSales);
+  const actualClosing = roundCurrency(Number(closingCash));
+  const variance = roundCurrency(actualClosing - expectedCash);
+
+  const updated = await prisma.cashShift.update({
+    where: { id },
+    data: {
+      status: 'CLOSED',
+      closingCash: actualClosing,
+      expectedCash,
+      variance,
+      closedAt,
+      ...(notes ? { notes: notes.trim() } : {}),
+    },
+    include: { cashier: { select: { id: true, name: true } } },
+  });
+
+  return ApiResponse.success(
+    res,
+    {
+      ...updated,
+      openingCash: Number(updated.openingCash),
+      closingCash: Number(updated.closingCash),
+      expectedCash: Number(updated.expectedCash),
+      variance: Number(updated.variance),
+      cashSales,
+    },
+    'Shift closed and reconciled'
+  );
+});

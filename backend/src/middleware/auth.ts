@@ -1,9 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import { ApiError } from '../core/ApiError';
 import { verifyToken } from '../utils/jwt';
-import { PrismaClient, Role } from '@prisma/client';
-
-const prisma = new PrismaClient();
+import { prisma } from '../lib/prisma';
+import { Role } from '@prisma/client';
 
 declare global {
   namespace Express {
@@ -14,11 +13,11 @@ declare global {
   }
 }
 
-export const authenticate = async (req: Request, res: Response, next: NextFunction) => {
+export const authenticate = async (req: Request, _res: Response, next: NextFunction) => {
   try {
     const authHeader = req.headers.authorization;
     if (!authHeader?.startsWith('Bearer ')) {
-      throw ApiError.unauthorized('No token provided');
+      throw ApiError.unauthorized('Authentication token required');
     }
 
     const token = authHeader.split(' ')[1];
@@ -26,39 +25,39 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
 
     const user = await prisma.user.findUnique({
       where: { id: payload.userId },
-      include: { memberships: true },
+      include: {
+        memberships: {
+          include: { business: true },
+        },
+      },
     });
 
     if (!user || user.status !== 'ACTIVE') {
-      throw ApiError.unauthorized('Invalid or inactive user');
+      throw ApiError.unauthorized('User account is invalid or suspended');
     }
 
     req.user = user;
     next();
-  } catch (error) {
-    next(ApiError.unauthorized('Invalid token'));
+  } catch (err) {
+    if (err instanceof ApiError) return next(err);
+    next(ApiError.unauthorized('Invalid or expired session token'));
   }
 };
 
-/**
- * Ensures the authenticated user has access to a specific business context.
- * The frontend must pass `X-Business-Id` header for operations requiring store context.
- */
 export const requireBusinessAccess = (allowedRoles?: Role[]) => {
-  return async (req: Request, res: Response, next: NextFunction) => {
+  return async (req: Request, _res: Response, next: NextFunction) => {
     try {
       if (!req.user) {
         throw ApiError.unauthorized();
       }
 
-      let businessId = req.headers['x-business-id'] as string;
-      if (!businessId && req.user.memberships && req.user.memberships.length > 0) {
+      let businessId = req.headers['x-business-id'] as string | undefined;
+      if (!businessId && req.user.memberships?.length > 0) {
         businessId = req.user.memberships[0].businessId;
       }
 
-      // Platform Super Admin has universal full access across any store
       if (req.user.isSuperAdmin) {
-        const business = businessId 
+        const business = businessId
           ? await prisma.business.findUnique({ where: { id: businessId } })
           : await prisma.business.findFirst();
 
@@ -68,7 +67,7 @@ export const requireBusinessAccess = (allowedRoles?: Role[]) => {
             userId: req.user.id,
             businessId: business.id,
             role: Role.OWNER,
-            business
+            business,
           };
           return next();
         }
@@ -78,34 +77,29 @@ export const requireBusinessAccess = (allowedRoles?: Role[]) => {
         throw ApiError.badRequest('Business context required (X-Business-Id header missing)');
       }
 
-      const membership = req.user.memberships.find((m: any) => m.businessId === businessId);
-      
+      const membership = req.user.memberships?.find((m: any) => m.businessId === businessId);
       if (!membership) {
-        throw ApiError.forbidden('You do not have access to this business');
+        throw ApiError.forbidden('You do not have access to this store');
       }
 
       if (allowedRoles && !allowedRoles.includes(membership.role)) {
-        throw ApiError.forbidden('You do not have sufficient permissions for this action');
+        throw ApiError.forbidden('Insufficient role permissions for this operation');
       }
 
       req.businessMembership = membership;
       next();
-    } catch (error) {
-      next(error);
+    } catch (err) {
+      next(err);
     }
   };
 };
 
-/**
- * Ensures the authenticated user is a platform-level Super Admin.
- * Super Admin is NOT a business role — it's a platform-level flag on the User record.
- * This middleware must be used on all subscription administration and platform-level endpoints.
- */
-export const requireSuperAdmin = (req: Request, res: Response, next: NextFunction) => {
-  if (!req.user?.isSuperAdmin) {
-    // Log unauthorized access attempt
-    console.warn(`[SECURITY] Unauthorized Super Admin access attempt by user ${req.user?.id} from ${req.ip}`);
-    return next(new ApiError(403, 'Super Admin access required. This action is restricted to platform administrators.', 'SUPER_ADMIN_REQUIRED'));
+export const requireSuperAdmin = (req: Request, _res: Response, next: NextFunction) => {
+  if (!req.user) {
+    return next(ApiError.unauthorized());
+  }
+  if (!req.user.isSuperAdmin) {
+    return next(ApiError.forbidden('Super Admin privileges required'));
   }
   next();
 };

@@ -6,21 +6,26 @@ interface ModalProps {
   isOpen: boolean;
   onClose: () => void;
   title: string;
+  subtitle?: string;
   children: React.ReactNode;
   maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl' | '4xl' | '5xl';
 }
 
-export const Modal: React.FC<ModalProps> = ({ isOpen, onClose, title, children, maxWidth = 'md' }) => {
+export const Modal: React.FC<ModalProps> = ({ isOpen, onClose, title, subtitle, children, maxWidth = 'md' }) => {
   useEffect(() => {
     if (isOpen) {
       document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = 'unset';
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') onClose();
+      };
+      window.addEventListener('keydown', onKey);
+      return () => {
+        document.body.style.overflow = 'unset';
+        window.removeEventListener('keydown', onKey);
+      };
     }
-    return () => {
-      document.body.style.overflow = 'unset';
-    };
-  }, [isOpen]);
+    return undefined;
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -36,31 +41,30 @@ export const Modal: React.FC<ModalProps> = ({ isOpen, onClose, title, children, 
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div 
-        className="absolute inset-0 bg-gray-900/50 backdrop-blur-sm transition-opacity"
-        onClick={onClose}
-      />
-      
-      <div 
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+      <div className="absolute inset-0 bg-slate-900/55 backdrop-blur-xs transition-opacity" onClick={onClose} />
+      <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-title"
-        className={`relative bg-white rounded-lg shadow-xl w-full ${maxWidthClasses[maxWidth]} flex flex-col max-h-[90vh]`}
+        className={`relative bg-white rounded-2xl shadow-2xl border border-slate-200/80 w-full ${maxWidthClasses[maxWidth]} flex flex-col max-h-[92vh] overflow-hidden`}
       >
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
-          <h3 id="modal-title" className="text-lg font-semibold text-gray-900">{title}</h3>
-          <button 
+        <div className="flex items-start justify-between px-5 py-4 border-b border-slate-100 bg-slate-50/50 shrink-0">
+          <div>
+            <h3 id="modal-title" className="text-base sm:text-lg font-bold text-slate-900">{title}</h3>
+            {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
+          </div>
+          <button
+            type="button"
             onClick={onClose}
-            className="text-gray-400 hover:text-gray-500 p-1 rounded-full hover:bg-gray-100 transition-colors"
+            aria-label="Close modal"
+            className="text-slate-400 hover:text-slate-700 p-1.5 rounded-xl hover:bg-slate-100 transition-colors"
           >
-            <X size={20} />
+            <X size={18} />
           </button>
         </div>
-        
-        <div className="px-6 py-4 overflow-y-auto">
-          {children}
-        </div>
+
+        <div className="p-5 overflow-y-auto flex-1">{children}</div>
       </div>
     </div>
   );
@@ -87,26 +91,19 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   confirmText = 'Confirm',
   cancelText = 'Cancel',
   isDanger = false,
-  isLoading = false
-}) => {
-  return (
-    <Modal isOpen={isOpen} onClose={onClose} title={title} maxWidth="sm">
-      <div className="space-y-6">
-        <p className="text-sm text-gray-600">{description}</p>
-        
-        <div className="flex justify-end gap-3 pt-2">
-          <Button variant="ghost" onClick={onClose} disabled={isLoading}>
-            {cancelText}
-          </Button>
-          <Button 
-            variant={isDanger ? 'danger' : 'primary'} 
-            onClick={onConfirm}
-            isLoading={isLoading}
-          >
-            {confirmText}
-          </Button>
-        </div>
+  isLoading = false,
+}) => (
+  <Modal isOpen={isOpen} onClose={onClose} title={title} maxWidth="sm">
+    <div className="space-y-5">
+      <p className="text-sm text-slate-600 leading-relaxed">{description}</p>
+      <div className="flex justify-end gap-2.5 pt-2">
+        <Button variant="secondary" onClick={onClose} disabled={isLoading}>
+          {cancelText}
+        </Button>
+        <Button variant={isDanger ? 'danger' : 'primary'} onClick={onConfirm} isLoading={isLoading}>
+          {confirmText}
+        </Button>
       </div>
-    </Modal>
-  );
-};
+    </div>
+  </Modal>
+);

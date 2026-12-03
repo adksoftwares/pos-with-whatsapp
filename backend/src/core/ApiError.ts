@@ -1,9 +1,9 @@
 export class ApiError extends Error {
-  public statusCode: number;
-  public code: string;
-  public details?: any;
+  public readonly statusCode: number;
+  public readonly code: string;
+  public readonly details?: unknown;
 
-  constructor(statusCode: number, message: string, code: string = 'ERROR', details?: any) {
+  constructor(statusCode: number, message: string, code = 'ERROR', details?: unknown) {
     super(message);
     this.statusCode = statusCode;
     this.code = code;
@@ -11,23 +11,27 @@ export class ApiError extends Error {
     Error.captureStackTrace(this, this.constructor);
   }
 
-  static badRequest(message: string, details?: any) {
+  static badRequest(message: string, details?: unknown) {
     return new ApiError(400, message, 'BAD_REQUEST', details);
   }
 
-  static unauthorized(message: string = 'Unauthorized') {
+  static unauthorized(message = 'Unauthorized') {
     return new ApiError(401, message, 'UNAUTHORIZED');
   }
 
-  static forbidden(message: string = 'Forbidden') {
+  static forbidden(message = 'Forbidden') {
     return new ApiError(403, message, 'FORBIDDEN');
   }
 
-  static notFound(message: string = 'Resource not found') {
+  static notFound(message = 'Resource not found') {
     return new ApiError(404, message, 'NOT_FOUND');
   }
 
-  static internal(message: string = 'Internal server error') {
+  static conflict(message: string, details?: unknown) {
+    return new ApiError(409, message, 'CONFLICT', details);
+  }
+
+  static internal(message = 'Internal server error') {
     return new ApiError(500, message, 'INTERNAL_SERVER_ERROR');
   }
 }

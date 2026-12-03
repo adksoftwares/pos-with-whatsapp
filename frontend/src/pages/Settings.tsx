@@ -1,20 +1,23 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card';
 import { Input } from '../components/ui/Input';
 import { Select } from '../components/ui/Select';
 import { Button } from '../components/ui/Button';
+import { PageHeader } from '../components/ui/PageHeader';
+import { LoadingState } from '../components/ui/LoadingState';
 import { useAuth } from '../state/AuthContext';
 import { apiClient } from '../api/client';
 import toast from 'react-hot-toast';
 import { getLanguage, setLanguage, supportedLanguages, type Language } from '../utils/i18n';
 
 export const Settings = () => {
+  const navigate = useNavigate();
   const { activeBusiness } = useAuth();
   const [isLoading, setIsLoading] = useState(false);
   const [isFetching, setIsFetching] = useState(true);
   const [language, setSelectedLanguage] = useState<Language>(getLanguage());
 
-  // Business profile form
   const [businessForm, setBusinessForm] = useState({
     name: '',
     businessType: '',
@@ -24,12 +27,11 @@ export const Settings = () => {
     city: '',
     country: 'Sri Lanka',
     currency: 'LKR',
-    timezone: 'Asia/Colombo'
+    timezone: 'Asia/Colombo',
   });
 
-  // Settings form
   const [settingsForm, setSettingsForm] = useState({
-    receiptPaperWidth: '58mm',
+    receiptPaperWidth: '80mm',
     receiptShowLogo: true,
     receiptShowPhone: true,
     receiptShowEmail: false,
@@ -37,10 +39,10 @@ export const Settings = () => {
     receiptShowCustomer: true,
     receiptShowSku: false,
     receiptFooterMessage: '',
-    receiptThankYouMessage: 'Thank you for your purchase!',
-    posAutoPrint: true,
+    receiptThankYouMessage: 'Thank you for shopping at ADK Supermarket!',
+    posAutoPrint: false,
     whatsappEnabled: true,
-    whatsappMessageTemplate: 'Hello {business_name} customer, your bill for {date} is {total}. Thank you!'
+    whatsappMessageTemplate: 'Hello {business_name} customer, your bill for {date} is {total}. Thank you!',
   });
 
   useEffect(() => {
@@ -50,22 +52,22 @@ export const Settings = () => {
         setIsFetching(true);
         const res = await apiClient.get('/settings');
         const s = res.data;
-        const b = s.business;
+        const b = s.business || activeBusiness;
 
         setBusinessForm({
           name: b.name || '',
-          businessType: b.businessType || '',
+          businessType: b.businessType || 'Supermarket / Grocery',
           phone: b.phone || '',
           email: b.email || '',
           address: b.address || '',
           city: b.city || '',
           country: b.country || 'Sri Lanka',
           currency: b.currency || 'LKR',
-          timezone: b.timezone || 'Asia/Colombo'
+          timezone: b.timezone || 'Asia/Colombo',
         });
 
         setSettingsForm({
-          receiptPaperWidth: s.receiptPaperWidth || '58mm',
+          receiptPaperWidth: s.receiptPaperWidth || '80mm',
           receiptShowLogo: s.receiptShowLogo ?? true,
           receiptShowPhone: s.receiptShowPhone ?? true,
           receiptShowEmail: s.receiptShowEmail ?? false,
@@ -73,12 +75,12 @@ export const Settings = () => {
           receiptShowCustomer: s.receiptShowCustomer ?? true,
           receiptShowSku: s.receiptShowSku ?? false,
           receiptFooterMessage: s.receiptFooterMessage || '',
-          receiptThankYouMessage: s.receiptThankYouMessage || 'Thank you for your purchase!',
-          posAutoPrint: s.posAutoPrint ?? true,
+          receiptThankYouMessage: s.receiptThankYouMessage || 'Thank you for shopping with us!',
+          posAutoPrint: s.posAutoPrint ?? false,
           whatsappEnabled: s.whatsappEnabled ?? true,
-          whatsappMessageTemplate: s.whatsappMessageTemplate || 'Hello {business_name} customer, your bill for {date} is {total}. Thank you!'
+          whatsappMessageTemplate: s.whatsappMessageTemplate || 'Hello {business_name} customer, your bill is {total}.',
         });
-      } catch (error) {
+      } catch {
         toast.error('Failed to load settings');
       } finally {
         setIsFetching(false);
@@ -91,147 +93,117 @@ export const Settings = () => {
     e.preventDefault();
     setIsLoading(true);
     try {
-      await apiClient.patch('/settings', {
-        ...settingsForm,
-        businessProfile: businessForm
-      });
-      toast.success('Settings saved successfully!');
-    } catch (error: any) {
-      toast.error(error.response?.data?.error?.message || 'Failed to save settings');
+      await apiClient.patch('/settings', { ...settingsForm, businessProfile: businessForm });
+      toast.success('Store settings saved!');
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to save settings');
     } finally {
       setIsLoading(false);
     }
   };
 
-  if (isFetching) {
-    return <div className="p-8 text-center text-gray-500">Loading settings...</div>;
-  }
+  if (isFetching) return <LoadingState text="Loading store settings..." />;
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold text-gray-900 tracking-tight">Settings</h2>
-        <p className="text-gray-500 text-sm mt-1">Manage your business and operational preferences.</p>
-      </div>
+    <div className="space-y-5 pb-10">
+      <PageHeader title="Store Settings" subtitle="Configure store details, thermal receipts & WhatsApp bill sharing" />
 
-      <form onSubmit={handleSave} className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        
-        {/* Business Profile */}
+      <form onSubmit={handleSave} className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <Card>
-          <CardHeader>
-            <CardTitle>Business Profile</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <Input label="Business Name" value={businessForm.name} onChange={e => setBusinessForm({...businessForm, name: e.target.value})} required />
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <Input label="Phone Number" value={businessForm.phone} onChange={e => setBusinessForm({...businessForm, phone: e.target.value})} />
-              <Input label="Email Address" type="email" value={businessForm.email} onChange={e => setBusinessForm({...businessForm, email: e.target.value})} />
+          <CardHeader><CardTitle>Store Profile</CardTitle></CardHeader>
+          <CardContent className="space-y-3.5">
+            <Input label="Store Name" value={businessForm.name} onChange={(e) => setBusinessForm({ ...businessForm, name: e.target.value })} required />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Input label="Phone" value={businessForm.phone} onChange={(e) => setBusinessForm({ ...businessForm, phone: e.target.value })} />
+              <Input label="Email" type="email" value={businessForm.email} onChange={(e) => setBusinessForm({ ...businessForm, email: e.target.value })} />
             </div>
-            <Input label="Address" value={businessForm.address} onChange={e => setBusinessForm({...businessForm, address: e.target.value})} />
-            <Input label="City" value={businessForm.city} onChange={e => setBusinessForm({...businessForm, city: e.target.value})} />
-            <Select 
-              label="Currency" 
-              options={[{ value: 'LKR', label: 'Sri Lankan Rupee (LKR)' }]}
-              value={businessForm.currency}
-              onChange={e => setBusinessForm({...businessForm, currency: e.target.value})}
-            />
-            <Select 
-              label="Timezone" 
-              options={[{ value: 'Asia/Colombo', label: 'Asia/Colombo' }]}
-              value={businessForm.timezone}
-              onChange={e => setBusinessForm({...businessForm, timezone: e.target.value})}
-            />
+            <Input label="Street Address" value={businessForm.address} onChange={(e) => setBusinessForm({ ...businessForm, address: e.target.value })} />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Input label="City" value={businessForm.city} onChange={(e) => setBusinessForm({ ...businessForm, city: e.target.value })} />
+              <Select label="Currency" options={[{ value: 'LKR', label: 'Sri Lankan Rupee (LKR)' }]} value={businessForm.currency} onChange={(e) => setBusinessForm({ ...businessForm, currency: e.target.value })} />
+            </div>
           </CardContent>
         </Card>
 
-        {/* Receipt Settings */}
         <Card>
-          <CardHeader>
-            <CardTitle>Receipt & Printer</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <Select 
-              label="Default Paper Width" 
+          <CardHeader><CardTitle>Thermal Receipt & Printer</CardTitle></CardHeader>
+          <CardContent className="space-y-3.5">
+            <Select
+              label="Default Thermal Paper Width"
               options={[
-                { value: '58mm', label: '58mm Thermal' },
-                { value: '80mm', label: '80mm Thermal' }
+                { value: '80mm', label: '80mm Thermal Roll' },
+                { value: '58mm', label: '58mm Compact Thermal' },
               ]}
               value={settingsForm.receiptPaperWidth}
-              onChange={e => setSettingsForm({...settingsForm, receiptPaperWidth: e.target.value})}
+              onChange={(e) => setSettingsForm({ ...settingsForm, receiptPaperWidth: e.target.value })}
             />
-            
-            <div className="space-y-2">
-              <label className="flex items-center space-x-2 text-sm">
-                <input type="checkbox" checked={settingsForm.posAutoPrint} onChange={e => setSettingsForm({...settingsForm, posAutoPrint: e.target.checked})} className="rounded text-primary focus:ring-primary h-4 w-4" />
-                <span>Auto-print receipt after sale</span>
+            <div className="grid grid-cols-2 gap-2 text-xs font-semibold text-slate-700">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" checked={settingsForm.posAutoPrint} onChange={(e) => setSettingsForm({ ...settingsForm, posAutoPrint: e.target.checked })} />
+                Auto-print after sale
               </label>
-              <label className="flex items-center space-x-2 text-sm">
-                <input type="checkbox" checked={settingsForm.receiptShowPhone} onChange={e => setSettingsForm({...settingsForm, receiptShowPhone: e.target.checked})} className="rounded text-primary focus:ring-primary h-4 w-4" />
-                <span>Show Business Phone</span>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" checked={settingsForm.receiptShowPhone} onChange={(e) => setSettingsForm({ ...settingsForm, receiptShowPhone: e.target.checked })} />
+                Show Store Phone
               </label>
-              <label className="flex items-center space-x-2 text-sm">
-                <input type="checkbox" checked={settingsForm.receiptShowAddress} onChange={e => setSettingsForm({...settingsForm, receiptShowAddress: e.target.checked})} className="rounded text-primary focus:ring-primary h-4 w-4" />
-                <span>Show Business Address</span>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" checked={settingsForm.receiptShowAddress} onChange={(e) => setSettingsForm({ ...settingsForm, receiptShowAddress: e.target.checked })} />
+                Show Address
               </label>
-              <label className="flex items-center space-x-2 text-sm">
-                <input type="checkbox" checked={settingsForm.receiptShowCustomer} onChange={e => setSettingsForm({...settingsForm, receiptShowCustomer: e.target.checked})} className="rounded text-primary focus:ring-primary h-4 w-4" />
-                <span>Show Customer Information</span>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" checked={settingsForm.receiptShowCustomer} onChange={(e) => setSettingsForm({ ...settingsForm, receiptShowCustomer: e.target.checked })} />
+                Show Customer
               </label>
             </div>
-
-            <Input 
-              label="Thank You Message" 
-              value={settingsForm.receiptThankYouMessage} 
-              onChange={e => setSettingsForm({...settingsForm, receiptThankYouMessage: e.target.value})} 
-            />
-            <Input 
-              label="Custom Footer Notes" 
-              value={settingsForm.receiptFooterMessage} 
-              onChange={e => setSettingsForm({...settingsForm, receiptFooterMessage: e.target.value})} 
-              placeholder="e.g. Goods once sold cannot be returned"
-            />
-            
-            <div className="pt-2">
-              <Button variant="secondary" type="button" onClick={() => window.location.href='/settings/printers'}>
-                Manage Hardware Printers
-              </Button>
-            </div>
+            <Input label="Thank You Message" value={settingsForm.receiptThankYouMessage} onChange={(e) => setSettingsForm({ ...settingsForm, receiptThankYouMessage: e.target.value })} />
+            <Input label="Receipt Footer Policy" value={settingsForm.receiptFooterMessage} onChange={(e) => setSettingsForm({ ...settingsForm, receiptFooterMessage: e.target.value })} />
+            <Button variant="secondary" size="sm" type="button" onClick={() => navigate('/settings/printers')}>
+              Manage Thermal Printers
+            </Button>
           </CardContent>
         </Card>
 
-        <Card><CardHeader><CardTitle>Language / மொழி / භාෂාව</CardTitle></CardHeader><CardContent><label className="block text-sm font-medium mb-2">Interface language</label><select className="w-full max-w-sm rounded-md border p-3" value={language} onChange={e=>{const v=e.target.value as Language;setSelectedLanguage(v);setLanguage(v);toast.success('Language preference saved. New translated labels use this preference.')}}>{supportedLanguages.map(l=><option key={l.value} value={l.value}>{l.label}</option>)}</select><p className="text-xs text-gray-500 mt-2">English, Tamil and Sinhala translation foundation is included.</p></CardContent></Card>
-
-        {/* WhatsApp Settings */}
         <Card>
-          <CardHeader>
-            <CardTitle>WhatsApp Bill Sharing</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <label className="flex items-center space-x-2 text-sm mb-4">
-              <input type="checkbox" checked={settingsForm.whatsappEnabled} onChange={e => setSettingsForm({...settingsForm, whatsappEnabled: e.target.checked})} className="rounded text-primary focus:ring-primary h-4 w-4" />
-              <span className="font-medium text-gray-900">Enable WhatsApp Sharing</span>
+          <CardHeader><CardTitle>WhatsApp Bill Integration</CardTitle></CardHeader>
+          <CardContent className="space-y-3.5">
+            <label className="flex items-center gap-2 text-sm font-semibold text-slate-800 cursor-pointer">
+              <input type="checkbox" checked={settingsForm.whatsappEnabled} onChange={(e) => setSettingsForm({ ...settingsForm, whatsappEnabled: e.target.checked })} />
+              Enable 1-Click WhatsApp Receipt Sending
             </label>
-            
-            <div className="space-y-1">
-              <label className="block text-sm font-medium text-gray-700">Message Template</label>
-              <textarea 
-                className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary disabled:bg-gray-100 disabled:text-gray-500" 
-                rows={4}
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Default Message Header</label>
+              <textarea
+                rows={3}
                 value={settingsForm.whatsappMessageTemplate}
-                onChange={e => setSettingsForm({...settingsForm, whatsappMessageTemplate: e.target.value})}
-                disabled={!settingsForm.whatsappEnabled}
+                onChange={(e) => setSettingsForm({ ...settingsForm, whatsappMessageTemplate: e.target.value })}
+                className="w-full rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-blue-600"
               />
-              <p className="text-xs text-gray-500 mt-1">Available placeholders: {'{business_name}'}, {'{order_number}'}, {'{date}'}, {'{total}'}, {'{payment_method}'}</p>
             </div>
           </CardContent>
         </Card>
-        
-        <div className="col-span-1 lg:col-span-2 flex justify-end">
-          <Button type="submit" isLoading={isLoading} className="w-full md:w-auto px-8">
+
+        <Card>
+          <CardHeader><CardTitle>Language / மொழி / භාෂාව</CardTitle></CardHeader>
+          <CardContent>
+            <Select
+              label="Interface Language"
+              value={language}
+              onChange={(e) => {
+                const v = e.target.value as Language;
+                setSelectedLanguage(v);
+                setLanguage(v);
+                toast.success('Language preference updated');
+              }}
+              options={supportedLanguages.map((l) => ({ value: l.value, label: l.label }))}
+            />
+          </CardContent>
+        </Card>
+
+        <div className="lg:col-span-2 flex justify-end">
+          <Button type="submit" variant="success" size="lg" isLoading={isLoading}>
             Save All Settings
           </Button>
         </div>
-
       </form>
     </div>
   );

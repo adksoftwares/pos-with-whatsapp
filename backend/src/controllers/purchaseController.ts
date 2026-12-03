@@ -1,3 +1,102 @@
-import{Request,Response,NextFunction}from'express';import{PrismaClient}from'@prisma/client';import{ApiError}from'../core/ApiError';import{ApiResponse}from'../core/ApiResponse';const db=new PrismaClient();
-export const list=async(req:Request,res:Response,next:NextFunction)=>{try{return ApiResponse.success(res,await db.purchase.findMany({where:{businessId:req.businessMembership.businessId},include:{supplier:true,items:true},orderBy:{createdAt:'desc'},take:200}))}catch(e){next(e)}};
-export const receive=async(req:Request,res:Response,next:NextFunction)=>{try{const{supplierId,items,reference,notes}=req.body,b=req.businessMembership.businessId,u=req.user!.id;if(!['OWNER','ADMIN','MANAGER'].includes(req.businessMembership.role))throw ApiError.forbidden('Management access required for receiving purchases');if(!Array.isArray(items)||!items.length)throw ApiError.badRequest('Purchase requires at least one item');const sup=await db.supplier.findFirst({where:{id:supplierId,businessId:b}});if(!sup)throw ApiError.badRequest('Supplier not found');const purchase=await db.$transaction(async tx=>{let total=0;const normalized=[];for(const x of items){const p=await tx.product.findFirst({where:{id:x.productId,businessId:b}});const q=Number(x.quantity),cost=Number(x.unitCost);if(!p||!Number.isFinite(q)||q<=0||!Number.isFinite(cost)||cost<0)throw ApiError.badRequest('Invalid purchase item');total+=q*cost;normalized.push({product:p,quantity:q,unitCost:cost})}const po=await tx.purchase.create({data:{businessId:b,supplierId,reference:reference||null,notes:notes||null,total,receivedById:u,items:{create:normalized.map(x=>({productId:x.product.id,productName:x.product.name,quantity:x.quantity,unitCost:x.unitCost,lineTotal:x.quantity*x.unitCost}))}}});for(const x of normalized){await tx.product.update({where:{id:x.product.id},data:{stockQuantity:{increment:x.quantity},...(x.unitCost>0?{costPrice:x.unitCost}:{})}});await tx.inventoryTransaction.create({data:{businessId:b,productId:x.product.id,type:'PURCHASE',quantity:x.quantity,referenceType:'PURCHASE',referenceId:po.id,createdById:u,note:'Received purchase '+(reference||po.id)}})}await tx.auditLog.create({data:{businessId:b,userId:u,action:'PURCHASE_RECEIVED',entityType:'PURCHASE',entityId:po.id,details:{total,items:normalized.length}}});return po});return ApiResponse.success(res,purchase,'Stock received',201)}catch(e){next(e)}};
+import { Request, Response } from 'express';
+import { prisma } from '../lib/prisma';
+import { ApiError } from '../core/ApiError';
+import { ApiResponse } from '../core/ApiResponse';
+import { asyncHandler } from '../core/asyncHandler';
+import { roundCurrency } from '../utils/pricing';
+
+export const listPurchases = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const purchases = await prisma.purchase.findMany({
+    where: { businessId },
+    orderBy: { createdAt: 'desc' },
+    include: {
+      supplier: { select: { id: true, name: true } },
+      items: true,
+    },
+  });
+
+  const formatted = purchases.map((p) => ({
+    ...p,
+    total: Number(p.total),
+    items: p.items.map((it) => ({
+      ...it,
+      quantity: Number(it.quantity),
+      unitCost: Number(it.unitCost),
+      lineTotal: Number(it.lineTotal),
+    })),
+  }));
+
+  return ApiResponse.success(res, formatted);
+});
+
+export const receivePurchase = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const { supplierId, reference, notes, items } = req.body;
+
+  const supplier = await prisma.supplier.findFirst({ where: { id: supplierId, businessId } });
+  if (!supplier) throw ApiError.notFound('Supplier not found');
+
+  const purchase = await prisma.$transaction(async (tx) => {
+    const productIds = items.map((i: any) => i.productId);
+    const products = await tx.product.findMany({ where: { id: { in: productIds }, businessId } });
+    const productMap = new Map(products.map((p) => [p.id, p]));
+
+    let total = 0;
+    const itemRows = items.map((i: any) => {
+      const prod = productMap.get(i.productId);
+      if (!prod) throw ApiError.badRequest(`Product ${i.productId} not found in this store.`);
+      const qty = Number(i.quantity);
+      const unitCost = Number(i.unitCost);
+      const lineTotal = roundCurrency(qty * unitCost);
+      total += lineTotal;
+      return {
+        productId: prod.id,
+        productName: prod.name,
+        quantity: qty,
+        unitCost,
+        lineTotal,
+      };
+    });
+
+    const created = await tx.purchase.create({
+      data: {
+        businessId,
+        supplierId,
+        reference: reference?.trim() || `GRN-${Date.now().toString().slice(-6)}`,
+        notes: notes?.trim() || null,
+        total: roundCurrency(total),
+        receivedById: req.user.id,
+        items: { create: itemRows },
+      },
+      include: { supplier: { select: { id: true, name: true } }, items: true },
+    });
+
+    for (const row of itemRows) {
+      await tx.product.update({
+        where: { id: row.productId },
+        data: {
+          stockQuantity: { increment: row.quantity },
+          costPrice: row.unitCost,
+        },
+      });
+
+      await tx.inventoryTransaction.create({
+        data: {
+          businessId,
+          productId: row.productId,
+          type: 'PURCHASE',
+          quantity: row.quantity,
+          referenceType: 'PURCHASE',
+          referenceId: created.id,
+          note: `Stock received from ${supplier.name}`,
+          createdById: req.user.id,
+        },
+      });
+    }
+
+    return created;
+  });
+
+  return ApiResponse.created(res, { ...purchase, total: Number(purchase.total) }, 'Stock received & invoice recorded');
+});

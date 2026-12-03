@@ -1,115 +1,89 @@
-import React, { useEffect, useState } from 'react';
-import { History, ArrowDownRight, ArrowUpRight, ArrowLeftRight, Clock } from 'lucide-react';
-import toast from 'react-hot-toast';
+import React, { useState, useEffect } from 'react';
+import { History } from 'lucide-react';
 import { apiClient } from '../api/client';
-import { Card, CardContent } from '../components/ui/Card';
-import { LoadingState } from '../components/ui/LoadingState';
+import { Badge } from '../components/ui/Badge';
+import { Select } from '../components/ui/Select';
+import { PageHeader } from '../components/ui/PageHeader';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/Table';
 import { EmptyState } from '../components/ui/EmptyState';
+import { LoadingState } from '../components/ui/LoadingState';
 
 export const InventoryLedger: React.FC = () => {
   const [movements, setMovements] = useState<any[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-
-  const loadMovements = async () => {
-    setIsLoading(true);
-    try {
-      const res = await apiClient.get('/inventory/movements');
-      setMovements(res.data || []);
-    } catch {
-      toast.error('Inventory ledger unavailable');
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  const [typeFilter, setTypeFilter] = useState('');
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    loadMovements();
-  }, []);
-
-  const getTypeBadge = (type: string, _qty?: number) => {
-    switch (type) {
-      case 'SALE':
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-            <ArrowDownRight size={12} /> SALE
-          </span>
-        );
-      case 'RETURN':
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
-            <ArrowUpRight size={12} /> RETURN
-          </span>
-        );
-      case 'PURCHASE':
-      case 'INWARD':
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-            <ArrowUpRight size={12} /> RESTOCK
-          </span>
-        );
-      default:
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-            <ArrowLeftRight size={12} /> {type || 'ADJUST'}
-          </span>
-        );
-    }
-  };
+    setLoading(true);
+    apiClient
+      .get('/inventory/movements', { params: { type: typeFilter || undefined } })
+      .then((res) => setMovements(Array.isArray(res.data) ? res.data : []))
+      .catch(() => setMovements([]))
+      .finally(() => setLoading(false));
+  }, [typeFilter]);
 
   return (
-    <div className="space-y-6">
-      
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Inventory Ledger & Stock Audit</h1>
-        <p className="text-sm text-slate-500 mt-1">Audit log of all stock adjustments, sales deductions, returns, and inward purchases</p>
-      </div>
+    <div className="space-y-5 pb-10">
+      <PageHeader
+        title="Inventory Stock Ledger"
+        subtitle="Audit trail of every sale, purchase, return, and manual stock adjustment"
+        actions={
+          <div className="w-48">
+            <Select
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value)}
+              options={[
+                { value: '', label: 'All Movement Types' },
+                { value: 'SALE', label: 'POS Sales' },
+                { value: 'PURCHASE', label: 'Supplier Purchases' },
+                { value: 'RETURN', label: 'Sales Returns' },
+                { value: 'ADJUSTMENT', label: 'Adjustments' },
+                { value: 'DAMAGE', label: 'Damaged / Spoilage' },
+              ]}
+            />
+          </div>
+        }
+      />
 
-      {/* Movements Table */}
-      {isLoading ? (
-        <LoadingState />
+      {loading ? (
+        <LoadingState text="Loading stock ledger..." />
       ) : movements.length === 0 ? (
-        <EmptyState 
-          icon={History} 
-          title="No stock movements recorded" 
-          description="Stock transactions generated from POS sales, inventory adjustments, and returns will appear here." 
-        />
+        <EmptyState icon={History} title="No stock movements recorded yet" description="POS sales, purchase deliveries, and manual stock adjustments appear here automatically." />
       ) : (
-        <Card className="border-slate-200/90 shadow-2xs rounded-2xl overflow-hidden bg-white">
-          <CardContent className="p-0 divide-y divide-slate-100">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Timestamp</TableHead>
+              <TableHead>Product</TableHead>
+              <TableHead>Type</TableHead>
+              <TableHead className="text-right">Qty Change</TableHead>
+              <TableHead>Note</TableHead>
+              <TableHead>Staff</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {movements.map((m) => {
-              const qtyNum = Number(m.quantity);
-              const isPositive = qtyNum > 0;
+              const qty = Number(m.quantity);
               return (
-                <div key={m.id} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/60 transition-colors">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-bold text-slate-900 text-sm sm:text-base">
-                        {m.product?.name || m.productId}
-                      </span>
-                      {getTypeBadge(m.type, qtyNum)}
-                    </div>
-                    <div className="flex items-center gap-2 text-xs text-slate-500 font-medium">
-                      <span>{m.note || m.referenceType || 'Stock operation'}</span>
-                      <span>•</span>
-                      <span className="flex items-center gap-1">
-                        <Clock size={12} />
-                        {new Date(m.createdAt).toLocaleString('en-LK', { dateStyle: 'medium', timeStyle: 'short' })}
-                      </span>
-                    </div>
-                  </div>
-                  <div>
-                    <span className={`text-base font-extrabold ${isPositive ? 'text-emerald-600' : 'text-rose-600'}`}>
-                      {isPositive ? '+' : ''}{qtyNum} {m.product?.unit || 'units'}
-                    </span>
-                  </div>
-                </div>
+                <TableRow key={m.id}>
+                  <TableCell className="text-xs text-slate-500">{new Date(m.createdAt).toLocaleString()}</TableCell>
+                  <TableCell className="font-bold text-slate-900">{m.product?.name || 'Product'}</TableCell>
+                  <TableCell>
+                    <Badge variant={m.type === 'SALE' ? 'info' : m.type === 'PURCHASE' || m.type === 'RETURN' ? 'success' : 'warning'}>
+                      {m.type}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className={`text-right font-black tabular-nums ${qty >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                    {qty >= 0 ? `+${qty}` : qty} {m.product?.unit || ''}
+                  </TableCell>
+                  <TableCell className="text-xs text-slate-600">{m.note || '—'}</TableCell>
+                  <TableCell className="text-xs text-slate-500">{m.createdBy?.name || 'System'}</TableCell>
+                </TableRow>
               );
             })}
-          </CardContent>
-        </Card>
+          </TableBody>
+        </Table>
       )}
-
     </div>
   );
 };

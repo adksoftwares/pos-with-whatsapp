@@ -1,1 +1,15 @@
-import{Router}from'express';import{authenticate,requireBusinessAccess}from'../../middleware/auth';import{list,create,update,remove}from'../../controllers/supplierController';const r=Router();r.use(authenticate,requireBusinessAccess());r.get('/',list);r.post('/',create);r.patch('/:id',update);r.delete('/:id',remove);export default r;
+import { Router } from 'express';
+import { authenticate, requireBusinessAccess } from '../../middleware/auth';
+import { validate } from '../../middleware/validate';
+import { supplierSchema } from '../../validation/schemas';
+import * as supplierController from '../../controllers/supplierController';
+
+const router = Router();
+router.use(authenticate, requireBusinessAccess());
+
+router.get('/', supplierController.listSuppliers);
+router.post('/', validate(supplierSchema), supplierController.createSupplier);
+router.patch('/:id', supplierController.updateSupplier);
+router.delete('/:id', supplierController.deleteSupplier);
+
+export default router;

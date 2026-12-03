@@ -3,7 +3,7 @@ import { Modal } from '../../components/ui/Modal';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Badge } from '../../components/ui/Badge';
-import { CheckCircle, CreditCard, Banknote, QrCode, Landmark, ChevronDown } from 'lucide-react';
+import { CreditCard, Banknote, QrCode, Landmark, ChevronDown } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { formatLKR } from '../../utils/currency';
 import toast from 'react-hot-toast';
@@ -16,299 +16,218 @@ interface CheckoutModalProps {
   onClose: () => void;
   cartItems: any[];
   orderDiscount: number;
+  initialCustomerId?: string;
   initialAmountTendered?: string;
   onSuccess: (orderData: any) => void;
 }
 
-export const CheckoutModal: React.FC<CheckoutModalProps> = ({ 
-  isOpen, 
-  onClose, 
-  cartItems, 
+export const CheckoutModal: React.FC<CheckoutModalProps> = ({
+  isOpen,
+  onClose,
+  cartItems,
   orderDiscount,
+  initialCustomerId = '',
   initialAmountTendered = '',
-  onSuccess
+  onSuccess,
 }) => {
-  const [step, setStep] = useState<'VALIDATING' | 'PAYMENT' | 'ERROR' | 'SUCCESS'>('VALIDATING');
+  const [step, setStep] = useState<'VALIDATING' | 'PAYMENT'>('VALIDATING');
   const [serverTotals, setServerTotals] = useState<any>(null);
   const [paymentMethod, setPaymentMethod] = useState('CASH');
   const [amountTendered, setAmountTendered] = useState<string>('');
   const [reference, setReference] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [customers, setCustomers] = useState<any[]>([]);
-  const [customerId, setCustomerId] = useState('');
-  
-  // Idempotency key to prevent double charging
-  const [idempotencyKey] = useState(() => Math.random().toString(36).substring(2) + Date.now().toString(36));
+  const [customerId, setCustomerId] = useState(initialCustomerId);
+  const [idempotencyKey] = useState(() => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
 
   const { isOnline } = useNetwork();
   const { activeBusiness } = useAuth();
 
   useEffect(() => {
-    if (isOpen) {
-      setStep('VALIDATING');
-      setCustomerId('');
-      setAmountTendered(initialAmountTendered);
-      setIsProcessing(false);
-      if(isOnline) apiClient.get('/customers',{params:{limit:100}}).then((r:any)=>setCustomers(r.data||[])).catch(()=>setCustomers([]));
-      validateCart();
-    }
-  }, [isOpen, initialAmountTendered]);
+    if (!isOpen) return;
+    setStep('VALIDATING');
+    setCustomerId(initialCustomerId || '');
+    setAmountTendered(initialAmountTendered || '');
+    setIsProcessing(false);
+    apiClient.get('/customers').then((r: any) => setCustomers(Array.isArray(r.data) ? r.data : [])).catch(() => setCustomers([]));
+    validateCart();
+  }, [isOpen]);
 
   const validateCart = async () => {
     setStep('VALIDATING');
-    const localSubtotal = cartItems.reduce((sum, item) => sum + (Number(item.sellingPrice) * Number(item.quantity) - (Number(item.lineDiscount) || 0)), 0);
+    const localSubtotal = cartItems.reduce(
+      (sum, item) => sum + (Number(item.sellingPrice) * Number(item.quantity) - (Number(item.lineDiscount) || 0)),
+      0
+    );
     const localGrandTotal = Math.max(0, localSubtotal - Number(orderDiscount || 0));
-
     const localTotals = {
-      validatedItems: cartItems.map(item => ({
-        productId: item.id,
-        name: item.name,
-        sku: item.sku,
-        barcode: item.barcode,
-        unit: item.unit,
-        unitPrice: Number(item.sellingPrice),
-        quantity: item.quantity,
-        lineDiscount: Number(item.lineDiscount) || 0,
-        netLineTotal: Math.max(0, Number(item.sellingPrice) * Number(item.quantity) - (Number(item.lineDiscount) || 0)),
-      })),
+      items: cartItems,
       subtotal: localSubtotal,
       orderDiscount: Number(orderDiscount || 0),
-      discountAmount: Number(orderDiscount || 0),
       tax: 0,
       grandTotal: localGrandTotal,
       totalItems: cartItems.length,
-      totalQuantity: cartItems.reduce((sum, i) => sum + Number(i.quantity || 1), 0)
     };
 
     try {
       const payload = {
-        items: cartItems.map(item => ({
+        items: cartItems.map((item) => ({
           productId: item.id,
-          name: item.name,
-          sku: item.sku,
-          barcode: item.barcode,
-          price: Number(item.sellingPrice),
-          unitPrice: Number(item.sellingPrice),
-          sellingPrice: Number(item.sellingPrice),
           quantity: item.quantity,
-          lineDiscount: Number(item.lineDiscount) || 0
+          lineDiscount: item.lineDiscount || 0,
         })),
-        subtotal: localSubtotal,
-        grandTotal: localGrandTotal,
-        orderDiscountAmount: Number(orderDiscount || 0)
+        orderDiscountAmount: orderDiscount || 0,
+        customerId: customerId || undefined,
       };
-
-      if (isOnline) {
-        try {
-          const res = await apiClient.post('/orders/preview', payload) as any;
-          const data = res?.data !== undefined ? res.data : res;
-          if (data && (Number(data.grandTotal) > 0 || localGrandTotal === 0)) {
-            setServerTotals({
-              ...data,
-              totalItems: data.totalItems ?? cartItems.length,
-              subtotal: data.subtotal ?? localSubtotal,
-              grandTotal: data.grandTotal ?? localGrandTotal,
-              orderDiscount: data.orderDiscount ?? data.discountAmount ?? orderDiscount
-            });
-          } else {
-            setServerTotals(localTotals);
-          }
-        } catch (apiErr) {
-          console.warn('Backend preview unreachable or failed; using resilient local totals:', apiErr);
-          setServerTotals(localTotals);
-        }
+      const res = await apiClient.post('/orders/preview', payload);
+      const data = res.data;
+      if (data && (Number(data.grandTotal) > 0 || localGrandTotal === 0)) {
+        setServerTotals({
+          ...data,
+          totalItems: data.totalItems ?? cartItems.length,
+          subtotal: data.subtotal ?? localSubtotal,
+          grandTotal: data.grandTotal ?? localGrandTotal,
+          orderDiscount: data.orderDiscount ?? orderDiscount,
+        });
       } else {
         setServerTotals(localTotals);
       }
-      
-      setStep('PAYMENT');
-    } catch (error: any) {
-      console.warn('Cart validation fallback engaged:', error);
+    } catch {
       setServerTotals(localTotals);
+    } finally {
       setStep('PAYMENT');
     }
   };
 
   const handleCheckout = async () => {
     if (!serverTotals) return;
-    
     const grandTotal = Number(serverTotals.grandTotal);
-    const tendered = Number(amountTendered);
-    
-    if (paymentMethod === 'CASH') {
-      if (isNaN(tendered) || tendered < grandTotal) {
-        toast.error('Insufficient cash tendered.');
+    const tendered = amountTendered ? Number(amountTendered) : grandTotal;
+
+    if (paymentMethod === 'CASH' && (isNaN(tendered) || tendered < grandTotal)) {
+      toast.error('Insufficient cash received.');
+      return;
+    }
+
+    setIsProcessing(true);
+    const payload = {
+      clientTransactionId: idempotencyKey,
+      items: cartItems.map((item) => ({
+        productId: item.id,
+        name: item.name,
+        sku: item.sku,
+        barcode: item.barcode,
+        sellingPrice: Number(item.sellingPrice),
+        unitPrice: Number(item.sellingPrice),
+        quantity: item.quantity,
+        lineDiscount: Number(item.lineDiscount) || 0,
+      })),
+      subtotal: Number(serverTotals.subtotal),
+      grandTotal,
+      orderDiscountAmount: Number(orderDiscount || 0),
+      paymentMethod,
+      amountTendered: paymentMethod === 'CASH' ? tendered : grandTotal,
+      referenceNumber: reference || undefined,
+      customerId: customerId || undefined,
+    };
+
+    try {
+      if (isOnline) {
+        const res = await apiClient.post('/orders', payload, {
+          headers: { 'X-Idempotency-Key': idempotencyKey },
+        });
+        toast.success('Sale completed!');
+        onSuccess({ id: res.data?.id || res.data?.clientTransactionId || idempotencyKey });
+        return;
+      }
+    } catch (err: any) {
+      if (err.response && err.response.status < 500) {
+        toast.error(err.message || 'Checkout rejected');
+        setIsProcessing(false);
         return;
       }
     }
 
-    setIsProcessing(true);
-    
-    try {
-      const payload = {
-        clientTransactionId: idempotencyKey, // Use our ID as client ID
-        items: cartItems.map(item => ({
-          productId: item.id,
-          name: item.name,
-          sku: item.sku,
-          barcode: item.barcode,
-          price: Number(item.sellingPrice),
-          unitPrice: Number(item.sellingPrice),
-          sellingPrice: Number(item.sellingPrice),
-          quantity: item.quantity,
-          lineDiscount: Number(item.lineDiscount) || 0
-        })),
-        subtotal: Number(serverTotals.subtotal),
-        grandTotal: Number(serverTotals.grandTotal),
-        orderDiscountAmount: Number(orderDiscount || 0),
-        paymentMethod,
-        amountTendered: paymentMethod === 'CASH' ? tendered : grandTotal,
-        referenceNumber: reference || undefined,
-        customerId: customerId || undefined
-      };
+    // Offline fallback
+    const bId = activeBusiness?.id || '1bc28f4b-42e6-40a1-86da-aa9173052762';
+    const snapshot = {
+      id: idempotencyKey,
+      clientTransactionId: idempotencyKey,
+      business: activeBusiness || { name: 'ADK Supermarket & Retail', currency: 'LKR' },
+      orderNumber: `OFF-${idempotencyKey.slice(-6).toUpperCase()}`,
+      completedAt: new Date().toISOString(),
+      subtotal: serverTotals.subtotal,
+      discountTotal: serverTotals.orderDiscount,
+      taxTotal: 0,
+      grandTotal,
+      items: cartItems.map((it) => ({
+        id: it.id,
+        productName: it.name,
+        quantity: it.quantity,
+        unitPrice: Number(it.sellingPrice),
+        lineDiscount: Number(it.lineDiscount || 0),
+        lineTotal: Number(it.lineSubtotal),
+      })),
+      payments: [
+        {
+          method: paymentMethod,
+          amount: grandTotal,
+          cashTendered: paymentMethod === 'CASH' ? tendered : null,
+          changeGiven: paymentMethod === 'CASH' ? Math.max(0, tendered - grandTotal) : 0,
+          status: 'PAID',
+        },
+      ],
+      offline: true,
+    };
 
-      let onlineSuccess = false;
-      if (isOnline) {
-        try {
-          const res = await apiClient.post('/orders', payload, {
-            headers: {
-              'X-Idempotency-Key': idempotencyKey
-            }
-          }) as any;
-          onlineSuccess = true;
-          setStep('SUCCESS');
-          onSuccess({ id: res.data?.id || res.data });
-          return;
-        } catch (netErr: any) {
-          console.warn('Online checkout failed, falling back to local storage:', netErr);
-        }
-      }
-
-      if (!onlineSuccess) {
-        // Offline / Standalone Checkout
-        const bName = activeBusiness?.name || 'ADK Supermarket & Retail';
-        const bCurr = activeBusiness?.currency || 'LKR';
-        const bId = activeBusiness?.id || '1bc28f4b-42e6-40a1-86da-aa9173052762';
-        
-        const snapshot = {
-          id: idempotencyKey,
-          clientTransactionId: idempotencyKey,
-          business: {
-            name: bName,
-            currency: bCurr,
-          },
-          orderNumber: `OFF-${idempotencyKey.slice(-6).toUpperCase()}`,
-          completedAt: new Date().toISOString(),
-          subtotal: serverTotals.subtotal,
-          discountTotal: serverTotals.discountAmount,
-          taxTotal: serverTotals.tax,
-          grandTotal: serverTotals.grandTotal,
-          items: serverTotals.validatedItems,
-          payments: [{ method: paymentMethod, amount: paymentMethod === 'CASH' ? tendered : grandTotal, status: 'PAID' }],
-          cashTendered: paymentMethod === 'CASH' ? tendered : undefined,
-          changeAmount: paymentMethod === 'CASH' ? Math.max(0, tendered - grandTotal) : undefined,
-          offline: true
-        };
-
-        await SyncService.queueOrder(bId, payload, snapshot);
-        
-        toast.success('Sale completed & saved on device.');
-        setStep('SUCCESS');
-        onSuccess({ id: snapshot.clientTransactionId });
-      }
-      
-    } catch (error: any) {
-      toast.error(error.message || 'Checkout failed.');
-      setIsProcessing(false);
-    }
+    await SyncService.queueOrder(bId, payload, snapshot);
+    toast.success('Sale saved offline (will sync automatically).');
+    onSuccess({ id: idempotencyKey });
   };
 
-  const calculateChange = () => {
-    if (!serverTotals || paymentMethod !== 'CASH') return 0;
-    const tendered = Number(amountTendered);
-    if (isNaN(tendered)) return 0;
-    return Math.max(0, tendered - serverTotals.grandTotal);
-  };
+  const effectiveTendered = amountTendered ? Number(amountTendered) : Number(serverTotals?.grandTotal || 0);
+  const change = serverTotals && paymentMethod === 'CASH' ? Math.max(0, effectiveTendered - serverTotals.grandTotal) : 0;
 
-  const renderValidating = () => (
-    <div className="flex flex-col items-center justify-center py-12">
-      <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mb-4"></div>
-      <p className="text-gray-600 font-medium">Validating cart against current stock...</p>
-    </div>
-  );
-
-  const renderError = () => (
-    <div className="flex flex-col items-center justify-center py-10 text-center">
-      <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-700 flex items-center justify-center mb-3">
-        <CreditCard size={23} />
-      </div>
-      <h2 className="text-lg font-bold text-gray-900 mb-2">Bill validation failed</h2>
-      <p className="text-sm text-gray-500 max-w-md mb-5">Stock and pricing could not be confirmed. No payment has been taken. Retry validation before completing this sale.</p>
-      <div className="flex gap-3">
-        <Button variant="secondary" onClick={onClose}>Cancel</Button>
-        <Button onClick={validateCart}>Retry validation</Button>
-      </div>
-    </div>
-  );
-
-  const renderSuccess = () => (
-    <div className="flex flex-col items-center justify-center py-8">
-      <CheckCircle size={64} className="text-green-500 mb-4" />
-      <h2 className="text-2xl font-bold text-gray-900 mb-2">Sale Completed</h2>
-      <p className="text-gray-500 mb-8">The transaction was successful.</p>
-      
-      <div className="flex gap-4 w-full">
-        <Button className="flex-1" onClick={onClose} size="lg">New Sale</Button>
-      </div>
-    </div>
-  );
-
-  const renderPayment = () => {
-    if (!serverTotals) return null;
-    
-    const change = calculateChange();
-    const isExact = paymentMethod === 'CASH' && Number(amountTendered) === serverTotals.grandTotal;
-
-    return (
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pb-2">
-        
-        {/* Left: Summary */}
-        <div className="bg-gray-50 p-4 rounded-lg border border-gray-100">
-          <h3 className="font-semibold text-gray-900 mb-4">Bill Summary</h3>
-          
-          <div className="space-y-3 text-sm">
-            <div className="flex justify-between text-gray-600">
-              <span>Items ({serverTotals.totalItems})</span>
-              <span>{formatLKR(serverTotals.subtotal)}</span>
+  return (
+    <Modal isOpen={isOpen} onClose={() => !isProcessing && onClose()} title="Complete Payment" maxWidth="3xl">
+      {step === 'VALIDATING' || !serverTotals ? (
+        <div className="py-12 flex flex-col items-center gap-3">
+          <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#0b1f3a]" />
+          <p className="text-sm font-semibold text-slate-500">Verifying stock & totals...</p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          {/* Left: Bill Summary */}
+          <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 flex flex-col justify-between">
+            <div className="space-y-3 text-sm">
+              <h3 className="font-bold text-slate-900">Invoice Summary</h3>
+              <div className="flex justify-between text-slate-600">
+                <span>Items ({serverTotals.totalItems})</span>
+                <span className="font-bold tabular-nums">{formatLKR(serverTotals.subtotal)}</span>
+              </div>
+              {serverTotals.orderDiscount > 0 && (
+                <div className="flex justify-between text-rose-600 font-semibold">
+                  <span>Bill Discount</span>
+                  <span className="tabular-nums">-{formatLKR(serverTotals.orderDiscount)}</span>
+                </div>
+              )}
             </div>
-            
-            {serverTotals.orderDiscount > 0 && (
-              <div className="flex justify-between text-red-600">
-                <span>Discount</span>
-                <span>-{formatLKR(serverTotals.orderDiscount)}</span>
-              </div>
-            )}
-            
-            <div className="border-t border-gray-200 pt-3 mt-3">
-              <div className="flex justify-between items-end">
-                <span className="text-gray-900 font-bold">Total to Pay</span>
-                <span className="text-3xl font-black text-blue-700">{formatLKR(serverTotals.grandTotal)}</span>
-              </div>
+
+            <div className="rounded-xl bg-[#0b1f3a] text-white p-4 mt-4">
+              <div className="text-[10px] uppercase tracking-widest text-blue-200 font-bold">Total to Pay</div>
+              <div className="text-3xl font-black tabular-nums mt-1">{formatLKR(serverTotals.grandTotal)}</div>
             </div>
           </div>
-        </div>
 
-        {/* Right: Payment */}
-        <div className="space-y-5">
-          <div>
-            {customers.length > 0 && (
-            <div className="mb-4">
-              <label className="block text-sm font-medium text-gray-700 mb-1">Customer (Optional)</label>
+          {/* Right: Payment */}
+          <div className="space-y-4">
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Customer</label>
               <div className="relative">
                 <select
                   value={customerId}
                   onChange={(e) => setCustomerId(e.target.value)}
-                  className="w-full appearance-none px-3 py-2 pr-8 border border-gray-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium text-gray-800"
+                  className="w-full h-10 appearance-none px-3 pr-8 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-800"
                 >
                   <option value="">Walk-in Customer</option>
                   {customers.map((c: any) => (
@@ -317,146 +236,88 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     </option>
                   ))}
                 </select>
-                <div className="absolute inset-y-0 right-0 flex items-center pr-2.5 pointer-events-none text-gray-400">
-                  <ChevronDown size={16} />
-                </div>
+                <ChevronDown size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
               </div>
             </div>
-          )}
-          <label className="block text-sm font-medium text-gray-700 mb-2">Payment Method</label>
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('CASH')}
-                className={`p-3 rounded-lg border flex flex-col items-center gap-2 transition-all ${
-                  paymentMethod === 'CASH' 
-                    ? 'border-blue-600 bg-blue-50 text-blue-700 shadow-sm' 
-                    : 'border-gray-200 hover:border-gray-300 text-gray-600'
-                }`}
-              >
-                <Banknote size={24} />
-                <span className="font-medium text-sm">Cash</span>
-              </button>
-              
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('CARD')}
-                className={`p-3 rounded-lg border flex flex-col items-center gap-2 transition-all ${
-                  paymentMethod === 'CARD' 
-                    ? 'border-blue-600 bg-blue-50 text-blue-700 shadow-sm' 
-                    : 'border-gray-200 hover:border-gray-300 text-gray-600'
-                }`}
-              >
-                <CreditCard size={24} />
-                <span className="font-medium text-sm">Card</span>
-              </button>
-              
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('BANK_TRANSFER')}
-                className={`p-3 rounded-lg border flex flex-col items-center gap-2 transition-all ${
-                  paymentMethod === 'BANK_TRANSFER' 
-                    ? 'border-blue-600 bg-blue-50 text-blue-700 shadow-sm' 
-                    : 'border-gray-200 hover:border-gray-300 text-gray-600'
-                }`}
-              >
-                <Landmark size={24} />
-                <span className="font-medium text-sm">Bank Transfer</span>
-              </button>
 
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('QR')}
-                className={`p-3 rounded-lg border flex flex-col items-center gap-2 transition-all ${
-                  paymentMethod === 'QR' 
-                    ? 'border-blue-600 bg-blue-50 text-blue-700 shadow-sm' 
-                    : 'border-gray-200 hover:border-gray-300 text-gray-600'
-                }`}
-              >
-                <QrCode size={24} />
-                <span className="font-medium text-sm">QR Code</span>
-              </button>
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Payment Method</label>
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { id: 'CASH', label: 'Cash', icon: Banknote },
+                  { id: 'CARD', label: 'Card', icon: CreditCard },
+                  { id: 'BANK_TRANSFER', label: 'Bank', icon: Landmark },
+                  { id: 'QR', label: 'QR Pay', icon: QrCode },
+                ].map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setPaymentMethod(m.id)}
+                    className={`p-2.5 rounded-xl border flex items-center gap-2 text-xs font-bold transition-all cursor-pointer ${
+                      paymentMethod === m.id
+                        ? 'border-[#0b1f3a] bg-[#0b1f3a] text-white shadow-xs'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <m.icon size={16} />
+                    <span>{m.label}</span>
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
 
-          {paymentMethod === 'CASH' && (
-            <div className="space-y-4 pt-2 border-t border-gray-100">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Cash Received (Rs.)</label>
-                <input
+            {paymentMethod === 'CASH' ? (
+              <div className="space-y-2.5">
+                <Input
+                  label="Cash Received (LKR)"
                   type="number"
+                  step="any"
                   value={amountTendered}
                   onChange={(e) => setAmountTendered(e.target.value)}
+                  placeholder={serverTotals.grandTotal.toFixed(2)}
                   autoFocus
-                  className="block w-full px-4 py-3 border border-gray-300 rounded-md leading-5 bg-white font-bold text-xl text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 hide-arrows"
-                  min={serverTotals.grandTotal}
-                  step="any"
+                  className="text-lg font-black text-right"
                 />
-              </div>
-
-              <div className="grid grid-cols-4 gap-2">
-                <Button 
-                  variant="secondary" 
-                  size="sm" 
-                  onClick={() => setAmountTendered(serverTotals.grandTotal.toString())}
-                >
-                  Exact
-                </Button>
-                <Button variant="secondary" size="sm" onClick={() => setAmountTendered('1000')}>1K</Button>
-                <Button variant="secondary" size="sm" onClick={() => setAmountTendered('2000')}>2K</Button>
-                <Button variant="secondary" size="sm" onClick={() => setAmountTendered('5000')}>5K</Button>
-              </div>
-              
-              <div className="flex justify-between items-center p-3 bg-gray-50 rounded-lg">
-                <span className="text-gray-600 font-medium">Change Due:</span>
-                <div className="flex items-center gap-2">
-                  {isExact && <Badge variant="success">Exact</Badge>}
-                  <span className="text-xl font-bold text-gray-900">{formatLKR(change)}</span>
+                <div className="grid grid-cols-4 gap-1.5">
+                  <Button variant="secondary" size="xs" onClick={() => setAmountTendered(serverTotals.grandTotal.toString())}>
+                    Exact
+                  </Button>
+                  <Button variant="secondary" size="xs" onClick={() => setAmountTendered('1000')}>1,000</Button>
+                  <Button variant="secondary" size="xs" onClick={() => setAmountTendered('2000')}>2,000</Button>
+                  <Button variant="secondary" size="xs" onClick={() => setAmountTendered('5000')}>5,000</Button>
+                </div>
+                <div className="flex justify-between items-center p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs">
+                  <span className="font-bold text-emerald-900">Change Due</span>
+                  <div className="flex items-center gap-2">
+                    {effectiveTendered === serverTotals.grandTotal && <Badge variant="success">Exact</Badge>}
+                    <span className="text-lg font-black text-emerald-800 tabular-nums">{formatLKR(change)}</span>
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
-
-          {paymentMethod !== 'CASH' && (
-            <div className="pt-2 border-t border-gray-100">
-              <Input 
-                label="Reference Number (Optional)"
-                placeholder="Transaction ID / Slip No"
+            ) : (
+              <Input
+                label="Transaction / Slip Reference"
+                placeholder="Optional reference number"
                 value={reference}
                 onChange={(e) => setReference(e.target.value)}
               />
-            </div>
-          )}
+            )}
 
-          <div className="pt-4 border-t border-gray-100 flex justify-end gap-3">
-            <Button variant="ghost" onClick={onClose} disabled={isProcessing}>
-              Cancel
-            </Button>
-            <Button 
-              size="lg" 
-              onClick={handleCheckout} 
-              isLoading={isProcessing}
-              disabled={paymentMethod === 'CASH' && (isNaN(Number(amountTendered)) || Number(amountTendered) < serverTotals.grandTotal)}
-            >
-              Complete Sale
-            </Button>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <Button variant="secondary" onClick={onClose} disabled={isProcessing}>Cancel</Button>
+              <Button
+                variant="success"
+                size="lg"
+                onClick={handleCheckout}
+                isLoading={isProcessing}
+                disabled={paymentMethod === 'CASH' && effectiveTendered < serverTotals.grandTotal}
+              >
+                Confirm & Print Bill
+              </Button>
+            </div>
           </div>
         </div>
-      </div>
-    );
-  };
-
-  return (
-    <Modal 
-      isOpen={isOpen} 
-      onClose={() => { if (!isProcessing && step !== 'SUCCESS') onClose(); }} 
-      title={step === 'SUCCESS' ? '' : 'Checkout'} 
-      maxWidth={step === 'SUCCESS' ? 'md' : '3xl'}
-    >
-      {step === 'VALIDATING' && renderValidating()}
-      {step === 'PAYMENT' && renderPayment()}
-      {step === 'ERROR' && renderError()}
-      {step === 'SUCCESS' && renderSuccess()}
+      )}
     </Modal>
   );
 };

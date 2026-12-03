@@ -1,115 +1,106 @@
-import { Request, Response, NextFunction } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { Request, Response } from 'express';
+import { prisma } from '../lib/prisma';
 import { ApiError } from '../core/ApiError';
 import { ApiResponse } from '../core/ApiResponse';
+import { asyncHandler } from '../core/asyncHandler';
+import { roundCurrency } from '../utils/pricing';
 
-const db = new PrismaClient();
+export const listReturns = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const returns = await prisma.saleReturn.findMany({
+    where: { businessId },
+    orderBy: { createdAt: 'desc' },
+    include: {
+      order: {
+        select: { id: true, orderNumber: true, grandTotal: true, completedAt: true },
+      },
+    },
+  });
 
-export const list = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const returns = await db.saleReturn.findMany({
-      where: { businessId: req.businessMembership.businessId },
-      include: { order: true },
-      orderBy: { createdAt: 'desc' },
-      take: 200
+  return ApiResponse.success(
+    res,
+    returns.map((r) => ({
+      ...r,
+      amount: Number(r.amount),
+      order: r.order ? { ...r.order, grandTotal: Number(r.order.grandTotal) } : null,
+    }))
+  );
+});
+
+export const createReturn = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const { orderId, reason, amount, restocked } = req.body;
+
+  const result = await prisma.$transaction(async (tx) => {
+    const order = await tx.order.findFirst({
+      where: {
+        businessId,
+        OR: [{ id: orderId }, { orderNumber: orderId }],
+      },
+      include: { items: true, saleReturn: true },
     });
-    return ApiResponse.success(res, returns);
-  } catch (e) {
-    next(e);
-  }
-};
 
-export const create = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const b = req.businessMembership.businessId;
-    const u = req.user!.id;
-    const { orderId, reason, restock = true } = req.body;
+    if (!order) throw ApiError.notFound('Original invoice not found');
+    if (order.saleReturn) throw ApiError.conflict('A return has already been recorded for this invoice.');
 
-    const result = await db.$transaction(async (tx) => {
-      const o = await tx.order.findFirst({
-        where: {
-          businessId: b,
-          OR: [{ id: String(orderId) }, { orderNumber: String(orderId) }]
-        },
-        include: { items: true, payments: true, customer: true }
-      });
+    const refundAmount = roundCurrency(
+      amount != null ? Math.min(Number(amount), Number(order.grandTotal)) : Number(order.grandTotal)
+    );
 
-      if (!o) throw ApiError.notFound('Sale not found');
-      if (o.status !== 'COMPLETED') throw ApiError.badRequest('Only completed sales can be returned');
-      if (await tx.saleReturn.findFirst({ where: { orderId: o.id } })) {
-        throw ApiError.badRequest('This sale has already been returned');
-      }
+    const saleReturn = await tx.saleReturn.create({
+      data: {
+        businessId,
+        orderId: order.id,
+        amount: refundAmount,
+        reason: reason.trim(),
+        restocked: Boolean(restocked),
+        processedById: req.user.id,
+      },
+      include: {
+        order: { select: { id: true, orderNumber: true, grandTotal: true } },
+      },
+    });
 
-      const r = await tx.saleReturn.create({
-        data: {
-          businessId: b,
-          orderId: o.id,
-          amount: o.grandTotal,
-          reason: String(reason || 'Customer return'),
-          restocked: Boolean(restock),
-          processedById: u
-        }
-      });
-
-      if (restock) {
-        for (const item of o.items) {
-          if (item.productId) {
-            await tx.product.update({
-              where: { id: item.productId },
-              data: { stockQuantity: { increment: Number(item.quantity) } }
-            });
-            await tx.inventoryTransaction.create({
-              data: {
-                businessId: b,
-                productId: item.productId,
-                type: 'RETURN',
-                quantity: item.quantity,
-                referenceType: 'RETURN',
-                referenceId: r.id,
-                createdById: u,
-                note: 'Returned sale ' + o.orderNumber
-              }
-            });
-          }
-        }
-      }
-
-      await tx.payment.updateMany({
-        where: { orderId: o.id, status: 'PAID' },
-        data: { status: 'REFUNDED' }
-      });
-
-      await tx.order.update({
-        where: { id: o.id },
-        data: { status: 'CANCELLED', paymentStatus: 'REFUNDED' }
-      });
-
-      if (o.customerId) {
-        await tx.customer.update({
-          where: { id: o.customerId },
+    if (restocked) {
+      for (const item of order.items) {
+        if (!item.productId) continue;
+        await tx.product.updateMany({
+          where: { id: item.productId, businessId },
+          data: { stockQuantity: { increment: Number(item.quantity) } },
+        });
+        await tx.inventoryTransaction.create({
           data: {
-            totalSpent: { decrement: Number(o.grandTotal) },
-            loyaltyPoints: { decrement: Math.floor(Number(o.grandTotal) / 100) }
-          }
+            businessId,
+            productId: item.productId,
+            type: 'RETURN',
+            quantity: Number(item.quantity),
+            referenceType: 'SALE_RETURN',
+            referenceId: saleReturn.id,
+            note: `Return for ${order.orderNumber}: ${reason.trim()}`,
+            createdById: req.user.id,
+          },
         });
       }
+    }
 
-      await tx.auditLog.create({
-        data: {
-          businessId: b,
-          userId: u,
-          action: 'SALE_RETURN',
-          entityType: 'RETURN',
-          entityId: r.id,
-          details: { orderId: o.id, amount: Number(o.grandTotal), restock: Boolean(restock) }
-        }
-      });
-
-      return r;
+    await tx.order.update({
+      where: { id: order.id },
+      data: { paymentStatus: 'REFUNDED', status: 'CANCELLED' },
     });
 
-    return ApiResponse.success(res, result, 'Return processed', 201);
-  } catch (e) {
-    next(e);
-  }
-};
+    await tx.auditLog.create({
+      data: {
+        businessId,
+        userId: req.user.id,
+        action: 'CREATE_SALE_RETURN',
+        entityType: 'ORDER',
+        entityId: order.id,
+        details: { refundAmount, restocked, reason },
+      },
+    });
+
+    return saleReturn;
+  });
+
+  return ApiResponse.created(res, { ...result, amount: Number(result.amount) }, 'Sales return processed');
+});

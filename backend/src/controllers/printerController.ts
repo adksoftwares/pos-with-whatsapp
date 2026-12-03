@@ -1,90 +1,82 @@
-import { Request, Response, NextFunction } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { Request, Response } from 'express';
+import { prisma } from '../lib/prisma';
 import { ApiError } from '../core/ApiError';
 import { ApiResponse } from '../core/ApiResponse';
+import { asyncHandler } from '../core/asyncHandler';
 
-const prisma = new PrismaClient();
+export const getPrinters = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const printers = await prisma.printerProfile.findMany({
+    where: { businessId },
+    orderBy: [{ isDefault: 'desc' }, { name: 'asc' }],
+  });
+  return ApiResponse.success(res, printers);
+});
 
-export const getPrinters = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const businessId = req.businessMembership.businessId;
-    const printers = await prisma.printerProfile.findMany({ where: { businessId } });
-    return ApiResponse.success(res, printers);
-  } catch (error) {
-    next(error);
-  }
-};
+export const createPrinter = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const { name, paperWidth, connectionType, vendor, model, enabled, isDefault } = req.body;
 
-export const createPrinter = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const businessId = req.businessMembership.businessId;
-    const { name, paperWidth, connectionType, vendor, model, isDefault, enabled } = req.body;
+  if (!name?.trim()) throw ApiError.badRequest('Printer profile name is required');
 
+  const printer = await prisma.$transaction(async (tx) => {
     if (isDefault) {
-      await prisma.printerProfile.updateMany({
-        where: { businessId, isDefault: true },
-        data: { isDefault: false }
-      });
+      await tx.printerProfile.updateMany({ where: { businessId }, data: { isDefault: false } });
     }
-
-    const printer = await prisma.printerProfile.create({
+    return tx.printerProfile.create({
       data: {
         businessId,
-        name,
-        paperWidth: paperWidth || '58mm',
+        name: name.trim(),
+        paperWidth: paperWidth || '80mm',
         connectionType: connectionType || 'BROWSER',
-        vendor,
-        model,
-        isDefault: isDefault || false,
-        enabled: enabled ?? true
-      }
+        vendor: vendor?.trim() || null,
+        model: model?.trim() || null,
+        enabled: enabled ?? true,
+        isDefault: Boolean(isDefault),
+      },
     });
+  });
 
-    return ApiResponse.success(res, printer, 'Printer created successfully', 201);
-  } catch (error) {
-    next(error);
-  }
-};
+  return ApiResponse.created(res, printer, 'Printer profile created');
+});
 
-export const updatePrinter = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const businessId = req.businessMembership.businessId;
-    const { id } = req.params;
-    const { name, paperWidth, connectionType, vendor, model, isDefault, enabled } = req.body;
+export const updatePrinter = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const { id } = req.params;
 
-    const existing = await prisma.printerProfile.findFirst({ where: { id, businessId } });
-    if (!existing) throw ApiError.notFound('Printer not found');
+  const existing = await prisma.printerProfile.findFirst({ where: { id, businessId } });
+  if (!existing) throw ApiError.notFound('Printer profile not found');
 
+  const { name, paperWidth, connectionType, vendor, model, enabled, isDefault } = req.body;
+
+  const updated = await prisma.$transaction(async (tx) => {
     if (isDefault) {
-      await prisma.printerProfile.updateMany({
-        where: { businessId, isDefault: true, id: { not: id } },
-        data: { isDefault: false }
-      });
+      await tx.printerProfile.updateMany({ where: { businessId, id: { not: id } }, data: { isDefault: false } });
     }
-
-    const printer = await prisma.printerProfile.update({
+    return tx.printerProfile.update({
       where: { id },
-      data: { name, paperWidth, connectionType, vendor, model, isDefault, enabled }
+      data: {
+        ...(name !== undefined && { name: name.trim() }),
+        ...(paperWidth !== undefined && { paperWidth }),
+        ...(connectionType !== undefined && { connectionType }),
+        ...(vendor !== undefined && { vendor }),
+        ...(model !== undefined && { model }),
+        ...(enabled !== undefined && { enabled }),
+        ...(isDefault !== undefined && { isDefault }),
+      },
     });
+  });
 
-    return ApiResponse.success(res, printer, 'Printer updated successfully');
-  } catch (error) {
-    next(error);
-  }
-};
+  return ApiResponse.success(res, updated, 'Printer profile updated');
+});
 
-export const deletePrinter = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const businessId = req.businessMembership.businessId;
-    const { id } = req.params;
+export const deletePrinter = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const { id } = req.params;
 
-    const existing = await prisma.printerProfile.findFirst({ where: { id, businessId } });
-    if (!existing) throw ApiError.notFound('Printer not found');
+  const existing = await prisma.printerProfile.findFirst({ where: { id, businessId } });
+  if (!existing) throw ApiError.notFound('Printer profile not found');
 
-    await prisma.printerProfile.delete({ where: { id } });
-
-    return ApiResponse.success(res, null, 'Printer deleted successfully');
-  } catch (error) {
-    next(error);
-  }
-};
+  await prisma.printerProfile.delete({ where: { id } });
+  return ApiResponse.success(res, { id }, 'Printer profile removed');
+});

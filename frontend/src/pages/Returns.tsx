@@ -1,171 +1,106 @@
-import React, { useEffect, useState } from 'react';
-import { RotateCcw, CheckCircle2 } from 'lucide-react';
-import toast from 'react-hot-toast';
+import React, { useState, useEffect } from 'react';
+import { RotateCcw, Plus } from 'lucide-react';
 import { apiClient } from '../api/client';
-import { Card, CardContent } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
+import { Badge } from '../components/ui/Badge';
 import { Modal } from '../components/ui/Modal';
-import { LoadingState } from '../components/ui/LoadingState';
+import { PageHeader } from '../components/ui/PageHeader';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/Table';
 import { EmptyState } from '../components/ui/EmptyState';
+import { LoadingState } from '../components/ui/LoadingState';
 import { formatLKR } from '../utils/currency';
+import toast from 'react-hot-toast';
 
 export const Returns: React.FC = () => {
   const [returns, setReturns] = useState<any[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [orderQuery, setOrderQuery] = useState(new URLSearchParams(window.location.search).get('order') || '');
-  const [reason, setReason] = useState('Customer exchange / return');
-  const [restock, setRestock] = useState(true);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [orderId, setOrderId] = useState('');
+  const [reason, setReason] = useState('');
+  const [restocked, setRestocked] = useState(true);
+  const [saving, setSaving] = useState(false);
 
-  const loadReturns = async () => {
-    setIsLoading(true);
+  const load = async () => {
+    setLoading(true);
     try {
       const res = await apiClient.get('/returns');
-      setReturns(res.data || []);
-    } catch {
-      toast.error('Could not load returns history');
+      setReturns(Array.isArray(res.data) ? res.data : []);
     } finally {
-      setIsLoading(false);
+      setLoading(false);
     }
   };
 
-  useEffect(() => {
-    loadReturns();
-  }, []);
+  useEffect(() => { load(); }, []);
 
-  const handleSave = async (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsSubmitting(true);
+    setSaving(true);
     try {
-      await apiClient.post('/returns', {
-        orderId: orderQuery.trim(),
-        reason,
-        restock
-      });
-      toast.success('Return processed and inventory updated');
+      await apiClient.post('/returns', { orderId: orderId.trim(), reason: reason.trim(), restocked });
+      toast.success('Return & refund recorded!');
       setIsModalOpen(false);
-      setOrderQuery('');
-      loadReturns();
+      setOrderId('');
+      setReason('');
+      load();
     } catch (err: any) {
-      toast.error(err.message || 'Failed to process return');
+      toast.error(err.message || 'Could not process return');
     } finally {
-      setIsSubmitting(false);
+      setSaving(false);
     }
   };
 
   return (
-    <div className="space-y-6">
-      
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Sales Returns & Refunds</h1>
-          <p className="text-sm text-slate-500 mt-1">Process customer invoice returns and automatically restock returned goods</p>
-        </div>
-        <Button 
-          onClick={() => setIsModalOpen(true)} 
-          className="bg-blue-600 hover:bg-blue-700 shadow-sm flex items-center gap-2"
-        >
-          <RotateCcw size={16} /> Process Sale Return
-        </Button>
-      </div>
-
-      {/* Returns List */}
-      {isLoading ? (
-        <LoadingState />
-      ) : returns.length === 0 ? (
-        <EmptyState 
-          icon={RotateCcw} 
-          title="No sales returns logged" 
-          description="When customers return items with an invoice number, refunds and inventory adjustments are tracked here." 
-          actionLabel="Process Return" 
-          onAction={() => setIsModalOpen(true)} 
-        />
-      ) : (
-        <Card className="border-slate-200/90 shadow-2xs rounded-2xl overflow-hidden bg-white">
-          <CardContent className="p-0 divide-y divide-slate-100">
-            {returns.map((r) => (
-              <div key={r.id} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/60 transition-colors">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-slate-900 text-sm sm:text-base">
-                      {r.order?.orderNumber || r.orderId}
-                    </span>
-                    {r.restocked ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        <CheckCircle2 size={11} /> Restocked
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
-                        No Restock
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-xs text-slate-500 font-medium">
-                    <span>Reason: {r.reason}</span>
-                    <span className="mx-2">•</span>
-                    <span>{new Date(r.createdAt).toLocaleDateString('en-LK', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
-                  </div>
-                </div>
-                <div>
-                  <span className="text-base font-bold text-slate-900 block">
-                    Refunded: {formatLKR(r.amount)}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Process Return Modal */}
-      <Modal 
-        isOpen={isModalOpen} 
-        onClose={() => setIsModalOpen(false)} 
-        title="Process Customer Sale Return"
-      >
-        <form onSubmit={handleSave} className="space-y-4 pt-2">
-          <Input 
-            required 
-            label="Invoice / Order Number *" 
-            value={orderQuery} 
-            onChange={(e) => setOrderQuery(e.target.value)} 
-            placeholder="e.g. INV-1763232499118"
-          />
-
-          <Input 
-            label="Return Reason" 
-            value={reason} 
-            onChange={(e) => setReason(e.target.value)} 
-            placeholder="e.g. Damaged seal / Wrong item purchased"
-          />
-
-          <label className="flex items-start gap-3 p-3 rounded-xl border border-slate-200 bg-slate-50/70 cursor-pointer">
-            <input 
-              type="checkbox" 
-              className="mt-0.5 rounded text-blue-600 focus:ring-blue-500" 
-              checked={restock} 
-              onChange={(e) => setRestock(e.target.checked)} 
-            />
-            <div className="text-xs">
-              <span className="font-semibold text-slate-800 block">Add returned items back to stock quantity</span>
-              <span className="text-slate-500">Inventory transactions will be automatically generated and store stock incremented.</span>
-            </div>
+    <div className="space-y-5 pb-10">
+      <Modal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} title="Process Sales Return" maxWidth="sm">
+        <form onSubmit={handleCreate} className="space-y-4">
+          <Input label="Invoice Number (e.g. INV-...)" value={orderId} onChange={(e) => setOrderId(e.target.value)} required />
+          <Input label="Return Reason" placeholder="Damaged item, wrong size, etc." value={reason} onChange={(e) => setReason(e.target.value)} required />
+          <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+            <input type="checkbox" checked={restocked} onChange={(e) => setRestocked(e.target.checked)} className="rounded" />
+            Restock returned items back into active inventory
           </label>
-
-          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-            <Button variant="secondary" type="button" onClick={() => setIsModalOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" isLoading={isSubmitting} className="bg-blue-600 hover:bg-blue-700">
-              Confirm & Refund Sale
-            </Button>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="secondary" type="button" onClick={() => setIsModalOpen(false)}>Cancel</Button>
+            <Button variant="danger" type="submit" isLoading={saving}>Confirm Refund</Button>
           </div>
         </form>
       </Modal>
 
+      <PageHeader
+        title="Sales Returns & Refunds"
+        subtitle="Handle customer returns and automatically restock returned items"
+        actions={<Button variant="primary" size="sm" onClick={() => setIsModalOpen(true)}><Plus size={15} /> New Return</Button>}
+      />
+
+      {loading ? (
+        <LoadingState text="Loading returns..." />
+      ) : returns.length === 0 ? (
+        <EmptyState icon={RotateCcw} title="No returns processed" description="Enter an invoice number to refund a sale and optionally return stock to inventory." actionLabel="Process Return" onAction={() => setIsModalOpen(true)} />
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Date</TableHead>
+              <TableHead>Invoice #</TableHead>
+              <TableHead>Reason</TableHead>
+              <TableHead>Restocked</TableHead>
+              <TableHead className="text-right">Refund Amount</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {returns.map((r) => (
+              <TableRow key={r.id}>
+                <TableCell className="text-xs text-slate-500">{new Date(r.createdAt).toLocaleString()}</TableCell>
+                <TableCell className="font-bold text-[#0b1f3a]">{r.order?.orderNumber || r.orderId}</TableCell>
+                <TableCell className="text-sm text-slate-700">{r.reason}</TableCell>
+                <TableCell><Badge variant={r.restocked ? 'success' : 'warning'}>{r.restocked ? 'Restocked' : 'Damaged'}</Badge></TableCell>
+                <TableCell className="text-right font-black text-rose-600 tabular-nums">{formatLKR(r.amount)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
     </div>
   );
 };

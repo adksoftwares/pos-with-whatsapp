@@ -1,4 +1,51 @@
-import{Request,Response,NextFunction}from'express';import{PrismaClient}from'@prisma/client';import{ApiError}from'../core/ApiError';import{ApiResponse}from'../core/ApiResponse';const db=new PrismaClient();
-export const listExpenses=async(req:Request,res:Response,next:NextFunction)=>{try{const businessId=req.businessMembership.businessId,items=await db.expense.findMany({where:{businessId},orderBy:{expenseDate:'desc'},take:500}),sum=await db.expense.aggregate({where:{businessId},_sum:{amount:true}});return ApiResponse.success(res,{expenses:items,total:Number(sum._sum.amount||0)})}catch(e){next(e)}};
-export const createExpense=async(req:Request,res:Response,next:NextFunction)=>{try{const{category,description,amount,paymentMethod,expenseDate,reference}=req.body,n=Number(amount);if(!category||!description||!Number.isFinite(n)||n<=0)throw ApiError.badRequest('Category, description and positive amount required');const e=await db.expense.create({data:{businessId:req.businessMembership.businessId,createdById:req.user!.id,category,description,amount:n,paymentMethod:paymentMethod||'CASH',expenseDate:expenseDate?new Date(expenseDate):new Date(),reference:reference||null}});await db.auditLog.create({data:{businessId:req.businessMembership.businessId,userId:req.user!.id,action:'CREATE_EXPENSE',entityType:'EXPENSE',entityId:e.id,details:{amount:n,category}}});return ApiResponse.success(res,e,'Recorded',201)}catch(e){next(e)}};
-export const deleteExpense=async(req:Request,res:Response,next:NextFunction)=>{try{if(!['OWNER','ADMIN','MANAGER'].includes(req.businessMembership.role))throw ApiError.forbidden('Management access required');const e=await db.expense.findFirst({where:{id:req.params.id,businessId:req.businessMembership.businessId}});if(!e)throw ApiError.notFound('Expense not found');await db.expense.delete({where:{id:e.id}});return ApiResponse.success(res,null,'Removed')}catch(e){next(e)}};
+import { Request, Response } from 'express';
+import { prisma } from '../lib/prisma';
+import { ApiError } from '../core/ApiError';
+import { ApiResponse } from '../core/ApiResponse';
+import { asyncHandler } from '../core/asyncHandler';
+
+export const listExpenses = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const expenses = await prisma.expense.findMany({
+    where: { businessId },
+    orderBy: { expenseDate: 'desc' },
+  });
+
+  const formatted = expenses.map((e) => ({
+    ...e,
+    amount: Number(e.amount),
+  }));
+
+  return ApiResponse.success(res, formatted);
+});
+
+export const createExpense = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const { category, description, amount, paymentMethod, expenseDate, reference } = req.body;
+
+  const expense = await prisma.expense.create({
+    data: {
+      businessId,
+      createdById: req.user.id,
+      category: category.trim(),
+      description: description.trim(),
+      amount,
+      paymentMethod: paymentMethod || 'CASH',
+      expenseDate: expenseDate ? new Date(expenseDate) : new Date(),
+      reference: reference?.trim() || null,
+    },
+  });
+
+  return ApiResponse.created(res, { ...expense, amount: Number(expense.amount) }, 'Expense recorded');
+});
+
+export const deleteExpense = asyncHandler(async (req: Request, res: Response) => {
+  const businessId = req.businessMembership.businessId;
+  const { id } = req.params;
+
+  const existing = await prisma.expense.findFirst({ where: { id, businessId } });
+  if (!existing) throw ApiError.notFound('Expense not found');
+
+  await prisma.expense.delete({ where: { id } });
+  return ApiResponse.success(res, { id }, 'Expense deleted');
+});
