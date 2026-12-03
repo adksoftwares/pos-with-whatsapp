@@ -5,7 +5,7 @@ import { Button } from '../../components/ui/Button';
 import { useAuth } from '../../state/AuthContext';
 import { apiClient } from '../../api/client';
 import toast from 'react-hot-toast';
-import { Eye, EyeOff, Shield, Crown, Briefcase, CreditCard, Sparkles, ArrowRight } from 'lucide-react';
+import { Eye, EyeOff, ArrowRight } from 'lucide-react';
 import { DEMO_USERS, DEMO_BUSINESS, seedDemoDataToDexie } from '../../utils/offlineDemoSeed';
 
 export const Login = () => {
@@ -59,12 +59,6 @@ export const Login = () => {
     await performLogin(email, password);
   };
 
-  const handleQuickDemo = (demoEmail: string) => {
-    setEmail(demoEmail);
-    setPassword('Password123!');
-    performLogin(demoEmail, 'Password123!');
-  };
-
   return (
     <div className="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-slate-100 via-blue-50/40 to-emerald-50/40">
       <div className="w-full max-w-md space-y-5">
@@ -74,37 +68,6 @@ export const Login = () => {
           </div>
           <h1 className="text-2xl font-black text-slate-900 tracking-tight">ADK Supermarket POS</h1>
           <p className="text-slate-500 text-xs sm:text-sm mt-1">Fast Food-City Style Billing, Inventory & WhatsApp Receipts</p>
-        </div>
-
-        {/* 1-Click Role Switcher */}
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs">
-          <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#12315c] uppercase tracking-wider mb-3">
-            <Sparkles size={13} className="text-amber-500" /> Instant 1-Click Access
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            {[
-              { email: 'owner@pos.lk', title: 'Store Owner', desc: 'Full Access', icon: Crown, tone: 'bg-amber-50 text-amber-700' },
-              { email: 'manager@pos.lk', title: 'Manager', desc: 'Stock & Reports', icon: Briefcase, tone: 'bg-blue-50 text-blue-700' },
-              { email: 'cashier@pos.lk', title: 'Cashier', desc: 'Billing Counter', icon: CreditCard, tone: 'bg-emerald-50 text-emerald-700' },
-              { email: 'superadmin@pos.lk', title: 'Super Admin', desc: 'Platform Plans', icon: Shield, tone: 'bg-purple-50 text-purple-700' },
-            ].map((item) => (
-              <button
-                key={item.email}
-                type="button"
-                disabled={isLoading}
-                onClick={() => handleQuickDemo(item.email)}
-                className="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 hover:border-blue-500 hover:bg-blue-50/40 text-left transition-all cursor-pointer"
-              >
-                <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${item.tone}`}>
-                  <item.icon size={16} />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-slate-900 truncate">{item.title}</div>
-                  <div className="text-[10px] text-slate-400 truncate">{item.desc}</div>
-                </div>
-              </button>
-            ))}
-          </div>
         </div>
 
         {/* Email & Password Form */}
