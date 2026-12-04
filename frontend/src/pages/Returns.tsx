@@ -92,7 +92,7 @@ export const Returns: React.FC = () => {
             {returns.map((r) => (
               <TableRow key={r.id}>
                 <TableCell className="text-xs text-slate-500">{new Date(r.createdAt).toLocaleString()}</TableCell>
-                <TableCell className="font-bold text-[#0b1f3a]">{r.order?.orderNumber || r.orderId}</TableCell>
+                <TableCell className="font-semibold text-zinc-950 font-mono text-xs">{r.order?.orderNumber || r.orderId}</TableCell>
                 <TableCell className="text-sm text-slate-700">{r.reason}</TableCell>
                 <TableCell><Badge variant={r.restocked ? 'success' : 'warning'}>{r.restocked ? 'Restocked' : 'Damaged'}</Badge></TableCell>
                 <TableCell className="text-right font-black text-rose-600 tabular-nums">{formatLKR(r.amount)}</TableCell>

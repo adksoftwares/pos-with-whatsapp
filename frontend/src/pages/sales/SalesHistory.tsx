@@ -104,7 +104,7 @@ export const SalesHistory: React.FC = () => {
             <TableBody>
               {sales.map((sale) => (
                 <TableRow key={sale.id}>
-                  <TableCell className="font-bold text-[#0b1f3a]">{sale.orderNumber}</TableCell>
+                  <TableCell className="font-semibold text-zinc-950 font-mono text-xs">{sale.orderNumber}</TableCell>
                   <TableCell className="text-xs text-slate-500">
                     {new Date(sale.completedAt || sale.createdAt).toLocaleString()}
                   </TableCell>

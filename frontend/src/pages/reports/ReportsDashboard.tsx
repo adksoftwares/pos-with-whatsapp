@@ -88,11 +88,11 @@ export const ReportsDashboard: React.FC = () => {
                 return (
                   <Card
                     key={report.id}
-                    className="cursor-pointer hover:border-blue-400 hover:shadow-sm transition-all"
+                    className="cursor-pointer hover:border-zinc-400 transition-colors"
                     onClick={() => (report.link ? navigate(report.link) : setActiveReportId(report.id))}
                   >
                     <CardContent className="p-4 flex items-start gap-3.5">
-                      <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#12315c] flex items-center justify-center shrink-0">
+                      <div className="w-9 h-9 rounded-lg bg-zinc-100 text-zinc-900 flex items-center justify-center shrink-0">
                         <Icon size={18} />
                       </div>
                       <div className="min-w-0">

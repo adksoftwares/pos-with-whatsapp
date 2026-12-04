@@ -12,22 +12,22 @@ interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant = 'primary', size = 'md', isLoading, leftIcon, children, disabled, ...props }, ref) => {
     const baseStyles =
-      'inline-flex items-center justify-center gap-2 font-semibold rounded-xl transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-offset-1 disabled:opacity-45 disabled:pointer-events-none active:scale-[0.98] cursor-pointer';
+      'inline-flex items-center justify-center gap-1.5 font-medium rounded-lg transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-offset-1 disabled:opacity-45 disabled:pointer-events-none cursor-pointer';
 
     const variants = {
-      primary: 'bg-[#12315c] text-white hover:bg-[#0b1f3a] focus:ring-blue-500 shadow-xs',
-      success: 'bg-emerald-600 text-white hover:bg-emerald-700 focus:ring-emerald-500 shadow-xs',
-      secondary: 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-200 focus:ring-slate-300 shadow-2xs',
-      outline: 'bg-transparent text-slate-700 border border-slate-300 hover:bg-slate-100 focus:ring-slate-300',
-      danger: 'bg-rose-600 text-white hover:bg-rose-700 focus:ring-rose-500 shadow-xs',
-      ghost: 'bg-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus:ring-slate-300',
+      primary: 'bg-zinc-900 text-white hover:bg-zinc-800 focus:ring-zinc-900 shadow-[0_1px_2px_rgba(0,0,0,0.06)]',
+      success: 'bg-emerald-600 text-white hover:bg-emerald-700 focus:ring-emerald-600 shadow-[0_1px_2px_rgba(0,0,0,0.06)]',
+      secondary: 'bg-white text-zinc-700 hover:bg-zinc-50 border border-zinc-200 focus:ring-zinc-300 shadow-[0_1px_2px_rgba(0,0,0,0.02)]',
+      outline: 'bg-transparent text-zinc-700 border border-zinc-300 hover:bg-zinc-100 focus:ring-zinc-300',
+      danger: 'bg-rose-600 text-white hover:bg-rose-700 focus:ring-rose-600',
+      ghost: 'bg-transparent text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 focus:ring-zinc-300',
     };
 
     const sizes = {
-      xs: 'h-7 px-2.5 text-xs rounded-lg',
-      sm: 'h-9 px-3 text-xs',
-      md: 'h-10 px-4 text-sm',
-      lg: 'h-12 px-5 text-base',
+      xs: 'h-7 px-2.5 text-xs',
+      sm: 'h-8 px-3 text-xs',
+      md: 'h-9 px-3.5 text-sm',
+      lg: 'h-11 px-5 text-sm font-semibold',
     };
 
     return (
@@ -37,7 +37,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         disabled={disabled || isLoading}
         {...props}
       >
-        {isLoading ? <Loader2 className="h-4 w-4 animate-spin shrink-0" /> : leftIcon}
+        {isLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" /> : leftIcon}
         {children}
       </button>
     );

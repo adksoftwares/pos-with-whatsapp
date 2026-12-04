@@ -222,7 +222,7 @@ export const Dashboard: React.FC = () => {
                       </div>
                       <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
                         <div
-                          className="h-full bg-[#12315c] rounded-full"
+                          className="h-full bg-zinc-900 rounded-full"
                           style={{ width: `${Math.min(100, Math.round((Number(day.sales) / maxTrendSale) * 100))}%` }}
                         />
                       </div>

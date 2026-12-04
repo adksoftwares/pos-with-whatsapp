@@ -5,8 +5,7 @@ import { Button } from '../../components/ui/Button';
 import { useAuth } from '../../state/AuthContext';
 import { apiClient } from '../../api/client';
 import toast from 'react-hot-toast';
-import { Eye, EyeOff, ArrowRight } from 'lucide-react';
-import { DEMO_USERS, DEMO_BUSINESS, seedDemoDataToDexie } from '../../utils/offlineDemoSeed';
+import { Eye, EyeOff, ArrowRight, Store } from 'lucide-react';
 
 export const Login = () => {
   const navigate = useNavigate();
@@ -18,73 +17,58 @@ export const Login = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
-  const from = (location.state as any)?.from?.pathname || '/dashboard';
+  const from = (location.state as any)?.from?.pathname || '/pos';
 
-  const routeAfterLogin = (user: any) => {
-    const isCashier = !user.isSuperAdmin && user.memberships?.some((m: any) => m.role === 'CASHIER');
-    if (user.isSuperAdmin) return navigate('/admin/subscriptions', { replace: true });
-    if (isCashier) return navigate('/pos', { replace: true });
-    if (from && from !== '/' && from !== '/dashboard') return navigate(from, { replace: true });
-    return navigate('/dashboard', { replace: true });
-  };
-
-  const performLogin = async (loginEmail: string, loginPass: string) => {
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
     setIsLoading(true);
     try {
-      const response = await apiClient.post('/auth/login', { email: loginEmail, password: loginPass });
-      login(response.data.token, response.data.user);
-      await seedDemoDataToDexie(response.data.user?.memberships?.[0]?.businessId || DEMO_BUSINESS.id);
-      toast.success(`Welcome back, ${response.data.user.name}`);
-      routeAfterLogin(response.data.user);
-    } catch (error: any) {
-      const isNetworkError = !error.response || error.code === 'ERR_NETWORK' || error.message?.includes('Network');
-      const normalizedEmail = loginEmail.trim().toLowerCase();
-      const fallbackUser = DEMO_USERS[normalizedEmail];
+      const response = await apiClient.post('/auth/login', {
+        email: email.trim(),
+        password,
+      });
+      const { token, user } = response.data;
+      login(token, user);
+      toast.success(`Signed in as ${user.name}`);
 
-      if (isNetworkError && fallbackUser) {
-        login(`offline-jwt-${Date.now()}`, fallbackUser);
-        await seedDemoDataToDexie(DEMO_BUSINESS.id);
-        toast.success(`Signed in as ${fallbackUser.name} (Offline Mode)`);
-        routeAfterLogin(fallbackUser);
-        return;
-      }
-      toast.error(error.message || 'Invalid credentials');
+      const isCashier = !user.isSuperAdmin && user.memberships?.some((m: any) => m.role === 'CASHIER');
+      if (isCashier) navigate('/pos', { replace: true });
+      else if (from && from !== '/' && from !== '/login') navigate(from, { replace: true });
+      else navigate('/pos', { replace: true });
+    } catch (error: any) {
+      toast.error(error.message || 'Invalid email or password');
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await performLogin(email, password);
-  };
-
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-slate-100 via-blue-50/40 to-emerald-50/40">
-      <div className="w-full max-w-md space-y-5">
-        <div className="text-center">
-          <div className="w-14 h-14 bg-[#0b1f3a] rounded-2xl shadow-lg flex items-center justify-center text-white font-black text-xl mx-auto mb-3 tracking-wider">
-            POS
+    <div className="min-h-screen flex items-center justify-center p-4 bg-[#fafafa]">
+      <div className="w-full max-w-sm space-y-6">
+        <div className="text-center space-y-2">
+          <div className="w-11 h-11 bg-zinc-950 rounded-xl flex items-center justify-center text-white mx-auto shadow-xs">
+            <Store size={20} />
           </div>
-          <h1 className="text-2xl font-black text-slate-900 tracking-tight">ADK Supermarket POS</h1>
-          <p className="text-slate-500 text-xs sm:text-sm mt-1">Fast Food-City Style Billing, Inventory & WhatsApp Receipts</p>
+          <h1 className="text-xl font-semibold text-zinc-950 tracking-[-0.02em]">Sign in to KadePOS</h1>
+          <p className="text-zinc-500 text-xs">Supermarket billing, inventory & WhatsApp receipts</p>
         </div>
 
-        {/* Email & Password Form */}
-        <form onSubmit={handleSubmit} className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-sm space-y-4">
+        <form onSubmit={handleSubmit} className="bg-white rounded-xl border border-zinc-200 p-6 shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-4">
           <Input
-            label="Email Address"
+            label="Email"
             type="email"
-            placeholder="owner@pos.lk"
+            placeholder="you@store.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
+            autoFocus
           />
+
           <div className="relative">
             <Input
               label="Password"
               type={showPassword ? 'text' : 'password'}
-              placeholder="Enter password"
+              placeholder="••••••••"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
@@ -92,22 +76,24 @@ export const Login = () => {
             <button
               type="button"
               onClick={() => setShowPassword((v) => !v)}
-              className="absolute right-3 top-8 text-slate-400 hover:text-slate-600"
-              aria-label="Toggle password visibility"
+              className="absolute right-2.5 top-7.5 text-zinc-400 hover:text-zinc-700 cursor-pointer"
+              aria-label="Toggle password"
             >
-              {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+              {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
             </button>
           </div>
+
           <Button type="submit" variant="primary" size="lg" className="w-full" isLoading={isLoading}>
             <span>Sign In</span>
-            <ArrowRight size={16} />
+            <ArrowRight size={15} />
           </Button>
-          <p className="text-center text-xs text-slate-500 pt-1">
-            New store?{' '}
-            <Link to="/register" className="font-bold text-blue-600 hover:underline">
-              Create your store account
+
+          <div className="pt-2 border-t border-zinc-100 text-center text-xs text-zinc-500">
+            Don&apos;t have a store account?{' '}
+            <Link to="/register" className="font-semibold text-zinc-950 hover:underline">
+              Create your store
             </Link>
-          </p>
+          </div>
         </form>
       </div>
     </div>

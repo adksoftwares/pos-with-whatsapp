@@ -7,9 +7,6 @@ import { CreditCard, Banknote, QrCode, Landmark, ChevronDown } from 'lucide-reac
 import { apiClient } from '../../api/client';
 import { formatLKR } from '../../utils/currency';
 import toast from 'react-hot-toast';
-import { useNetwork } from '../../state/NetworkContext';
-import { SyncService } from '../../services/syncService';
-import { useAuth } from '../../state/AuthContext';
 
 interface CheckoutModalProps {
   isOpen: boolean;
@@ -38,18 +35,20 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [isProcessing, setIsProcessing] = useState(false);
   const [customers, setCustomers] = useState<any[]>([]);
   const [customerId, setCustomerId] = useState(initialCustomerId);
-  const [idempotencyKey] = useState(() => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
-
-  const { isOnline } = useNetwork();
-  const { activeBusiness } = useAuth();
+  const [idempotencyKey, setIdempotencyKey] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;
+    setIdempotencyKey(`${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
     setStep('VALIDATING');
     setCustomerId(initialCustomerId || '');
     setAmountTendered(initialAmountTendered || '');
     setIsProcessing(false);
-    apiClient.get('/customers').then((r: any) => setCustomers(Array.isArray(r.data) ? r.data : [])).catch(() => setCustomers([]));
+    setReference('');
+    apiClient
+      .get('/customers')
+      .then((r: any) => setCustomers(Array.isArray(r.data) ? r.data : []))
+      .catch(() => setCustomers([]));
     validateCart();
   }, [isOpen]);
 
@@ -81,7 +80,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       };
       const res = await apiClient.post('/orders/preview', payload);
       const data = res.data;
-      if (data && (Number(data.grandTotal) > 0 || localGrandTotal === 0)) {
+      if (data) {
         setServerTotals({
           ...data,
           totalItems: data.totalItems ?? cartItems.length,
@@ -92,9 +91,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       } else {
         setServerTotals(localTotals);
       }
-    } catch {
+      setStep('PAYMENT');
+    } catch (err: any) {
+      toast.error(err.message || 'Unable to verify items against live stock');
       setServerTotals(localTotals);
-    } finally {
       setStep('PAYMENT');
     }
   };
@@ -105,7 +105,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     const tendered = amountTendered ? Number(amountTendered) : grandTotal;
 
     if (paymentMethod === 'CASH' && (isNaN(tendered) || tendered < grandTotal)) {
-      toast.error('Insufficient cash received.');
+      toast.error('Insufficient cash received');
       return;
     }
 
@@ -114,16 +114,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       clientTransactionId: idempotencyKey,
       items: cartItems.map((item) => ({
         productId: item.id,
-        name: item.name,
-        sku: item.sku,
-        barcode: item.barcode,
-        sellingPrice: Number(item.sellingPrice),
-        unitPrice: Number(item.sellingPrice),
         quantity: item.quantity,
         lineDiscount: Number(item.lineDiscount) || 0,
       })),
-      subtotal: Number(serverTotals.subtotal),
-      grandTotal,
       orderDiscountAmount: Number(orderDiscount || 0),
       paymentMethod,
       amountTendered: paymentMethod === 'CASH' ? tendered : grandTotal,
@@ -132,57 +125,16 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     };
 
     try {
-      if (isOnline) {
-        const res = await apiClient.post('/orders', payload, {
-          headers: { 'X-Idempotency-Key': idempotencyKey },
-        });
-        toast.success('Sale completed!');
-        onSuccess({ id: res.data?.id || res.data?.clientTransactionId || idempotencyKey });
-        return;
-      }
+      const res = await apiClient.post('/orders', payload, {
+        headers: { 'X-Idempotency-Key': idempotencyKey },
+      });
+      toast.success('Sale saved to cloud database');
+      onSuccess({ id: res.data?.id });
     } catch (err: any) {
-      if (err.response && err.response.status < 500) {
-        toast.error(err.message || 'Checkout rejected');
-        setIsProcessing(false);
-        return;
-      }
+      toast.error(err.message || 'Checkout failed. Please check connection and stock.');
+    } finally {
+      setIsProcessing(false);
     }
-
-    // Offline fallback
-    const bId = activeBusiness?.id || '1bc28f4b-42e6-40a1-86da-aa9173052762';
-    const snapshot = {
-      id: idempotencyKey,
-      clientTransactionId: idempotencyKey,
-      business: activeBusiness || { name: 'ADK Supermarket & Retail', currency: 'LKR' },
-      orderNumber: `OFF-${idempotencyKey.slice(-6).toUpperCase()}`,
-      completedAt: new Date().toISOString(),
-      subtotal: serverTotals.subtotal,
-      discountTotal: serverTotals.orderDiscount,
-      taxTotal: 0,
-      grandTotal,
-      items: cartItems.map((it) => ({
-        id: it.id,
-        productName: it.name,
-        quantity: it.quantity,
-        unitPrice: Number(it.sellingPrice),
-        lineDiscount: Number(it.lineDiscount || 0),
-        lineTotal: Number(it.lineSubtotal),
-      })),
-      payments: [
-        {
-          method: paymentMethod,
-          amount: grandTotal,
-          cashTendered: paymentMethod === 'CASH' ? tendered : null,
-          changeGiven: paymentMethod === 'CASH' ? Math.max(0, tendered - grandTotal) : 0,
-          status: 'PAID',
-        },
-      ],
-      offline: true,
-    };
-
-    await SyncService.queueOrder(bId, payload, snapshot);
-    toast.success('Sale saved offline (will sync automatically).');
-    onSuccess({ id: idempotencyKey });
   };
 
   const effectiveTendered = amountTendered ? Number(amountTendered) : Number(serverTotals?.grandTotal || 0);
@@ -192,42 +144,40 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     <Modal isOpen={isOpen} onClose={() => !isProcessing && onClose()} title="Complete Payment" maxWidth="3xl">
       {step === 'VALIDATING' || !serverTotals ? (
         <div className="py-12 flex flex-col items-center gap-3">
-          <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#0b1f3a]" />
-          <p className="text-sm font-semibold text-slate-500">Verifying stock & totals...</p>
+          <div className="animate-spin rounded-full h-7 w-7 border-b-2 border-zinc-900" />
+          <p className="text-xs font-medium text-zinc-500">Verifying live stock & totals...</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {/* Left: Bill Summary */}
-          <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 flex flex-col justify-between">
+          <div className="bg-zinc-50 p-4 rounded-lg border border-zinc-200 flex flex-col justify-between">
             <div className="space-y-3 text-sm">
-              <h3 className="font-bold text-slate-900">Invoice Summary</h3>
-              <div className="flex justify-between text-slate-600">
+              <h3 className="font-semibold text-zinc-900">Invoice Summary</h3>
+              <div className="flex justify-between text-zinc-600">
                 <span>Items ({serverTotals.totalItems})</span>
-                <span className="font-bold tabular-nums">{formatLKR(serverTotals.subtotal)}</span>
+                <span className="font-semibold text-zinc-900 tabular-nums">{formatLKR(serverTotals.subtotal)}</span>
               </div>
               {serverTotals.orderDiscount > 0 && (
-                <div className="flex justify-between text-rose-600 font-semibold">
+                <div className="flex justify-between text-rose-600 font-medium">
                   <span>Bill Discount</span>
                   <span className="tabular-nums">-{formatLKR(serverTotals.orderDiscount)}</span>
                 </div>
               )}
             </div>
 
-            <div className="rounded-xl bg-[#0b1f3a] text-white p-4 mt-4">
-              <div className="text-[10px] uppercase tracking-widest text-blue-200 font-bold">Total to Pay</div>
-              <div className="text-3xl font-black tabular-nums mt-1">{formatLKR(serverTotals.grandTotal)}</div>
+            <div className="rounded-lg bg-zinc-950 text-white p-4 mt-4">
+              <div className="text-[11px] uppercase tracking-wider text-zinc-400 font-medium">Total Due</div>
+              <div className="text-3xl font-semibold tabular-nums mt-1 tracking-tight">{formatLKR(serverTotals.grandTotal)}</div>
             </div>
           </div>
 
-          {/* Right: Payment */}
           <div className="space-y-4">
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Customer</label>
+              <label className="block text-xs font-medium text-zinc-600 mb-1">Customer</label>
               <div className="relative">
                 <select
                   value={customerId}
                   onChange={(e) => setCustomerId(e.target.value)}
-                  className="w-full h-10 appearance-none px-3 pr-8 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-800"
+                  className="w-full h-9 appearance-none px-3 pr-8 rounded-lg border border-zinc-200 bg-white text-sm text-zinc-900 outline-none focus:border-zinc-900"
                 >
                   <option value="">Walk-in Customer</option>
                   {customers.map((c: any) => (
@@ -236,12 +186,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     </option>
                   ))}
                 </select>
-                <ChevronDown size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none" />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Payment Method</label>
+              <label className="block text-xs font-medium text-zinc-600 mb-1.5">Payment Method</label>
               <div className="grid grid-cols-2 gap-2">
                 {[
                   { id: 'CASH', label: 'Cash', icon: Banknote },
@@ -253,13 +203,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     key={m.id}
                     type="button"
                     onClick={() => setPaymentMethod(m.id)}
-                    className={`p-2.5 rounded-xl border flex items-center gap-2 text-xs font-bold transition-all cursor-pointer ${
+                    className={`p-2.5 rounded-lg border flex items-center gap-2 text-xs font-medium transition-colors cursor-pointer ${
                       paymentMethod === m.id
-                        ? 'border-[#0b1f3a] bg-[#0b1f3a] text-white shadow-xs'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        ? 'border-zinc-900 bg-zinc-900 text-white'
+                        : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
                     }`}
                   >
-                    <m.icon size={16} />
+                    <m.icon size={15} />
                     <span>{m.label}</span>
                   </button>
                 ))}
@@ -276,7 +226,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   onChange={(e) => setAmountTendered(e.target.value)}
                   placeholder={serverTotals.grandTotal.toFixed(2)}
                   autoFocus
-                  className="text-lg font-black text-right"
+                  className="text-lg font-semibold text-right tabular-nums"
                 />
                 <div className="grid grid-cols-4 gap-1.5">
                   <Button variant="secondary" size="xs" onClick={() => setAmountTendered(serverTotals.grandTotal.toString())}>
@@ -286,11 +236,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   <Button variant="secondary" size="xs" onClick={() => setAmountTendered('2000')}>2,000</Button>
                   <Button variant="secondary" size="xs" onClick={() => setAmountTendered('5000')}>5,000</Button>
                 </div>
-                <div className="flex justify-between items-center p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs">
-                  <span className="font-bold text-emerald-900">Change Due</span>
+                <div className="flex justify-between items-center p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs">
+                  <span className="font-medium text-emerald-900">Change Due</span>
                   <div className="flex items-center gap-2">
                     {effectiveTendered === serverTotals.grandTotal && <Badge variant="success">Exact</Badge>}
-                    <span className="text-lg font-black text-emerald-800 tabular-nums">{formatLKR(change)}</span>
+                    <span className="text-base font-semibold text-emerald-800 tabular-nums">{formatLKR(change)}</span>
                   </div>
                 </div>
               </div>
@@ -303,7 +253,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               />
             )}
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+            <div className="flex justify-end gap-2 pt-3 border-t border-zinc-100">
               <Button variant="secondary" onClick={onClose} disabled={isProcessing}>Cancel</Button>
               <Button
                 variant="success"
@@ -312,7 +262,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 isLoading={isProcessing}
                 disabled={paymentMethod === 'CASH' && effectiveTendered < serverTotals.grandTotal}
               >
-                Confirm & Print Bill
+                Charge {formatLKR(serverTotals.grandTotal)}
               </Button>
             </div>
           </div>

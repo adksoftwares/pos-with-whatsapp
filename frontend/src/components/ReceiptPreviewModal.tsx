@@ -175,7 +175,7 @@ export function ReceiptPreviewModal({ isOpen, onClose, orderId }: ReceiptPreview
           {/* Toolbar */}
           <div className="bg-white rounded-2xl shadow-xl p-3 border border-slate-200 flex flex-wrap justify-between items-center gap-2 print:hidden w-full max-w-xl mb-3">
             <h2 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-              <Receipt className="w-4 h-4 text-[#12315c]" /> Invoice Receipt
+              <Receipt className="w-4 h-4 text-zinc-900" /> Invoice Receipt
             </h2>
             <div className="flex items-center gap-1.5 flex-wrap">
               <select
@@ -203,7 +203,7 @@ export function ReceiptPreviewModal({ isOpen, onClose, orderId }: ReceiptPreview
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="bg-[#0b1f3a] hover:bg-[#12315c] text-white px-3 py-1.5 rounded-lg flex items-center gap-1 text-xs font-bold cursor-pointer"
+                className="bg-zinc-900 hover:bg-zinc-800 text-white px-3 py-1.5 rounded-lg flex items-center gap-1 text-xs font-semibold cursor-pointer"
               >
                 <Printer size={14} /> Print
               </button>

@@ -16,13 +16,13 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
     return (
       <div className="space-y-1.5 w-full">
         {label && (
-          <label htmlFor={inputId} className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+          <label htmlFor={inputId} className="block text-xs font-medium text-zinc-700">
             {label}
           </label>
         )}
         <div className="relative">
           {leftIcon && (
-            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
+            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none">
               {leftIcon}
             </span>
           )}
@@ -30,16 +30,16 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
             ref={ref}
             id={inputId}
             className={cn(
-              'w-full h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all focus:border-blue-600 focus:ring-4 focus:ring-blue-100/60 disabled:bg-slate-50 disabled:text-slate-500',
+              'w-full h-9 rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none transition-all focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 disabled:bg-zinc-50 disabled:text-zinc-500',
               leftIcon && 'pl-9',
-              error && 'border-rose-500 focus:border-rose-500 focus:ring-rose-100',
+              error && 'border-rose-500 focus:border-rose-500 focus:ring-rose-500/15',
               className
             )}
             {...props}
           />
         </div>
-        {error && <p className="text-xs font-medium text-rose-600">{error}</p>}
-        {help && !error && <p className="text-[11px] text-slate-400">{help}</p>}
+        {error && <p className="text-xs text-rose-600">{error}</p>}
+        {help && !error && <p className="text-[11px] text-zinc-400">{help}</p>}
       </div>
     );
   }

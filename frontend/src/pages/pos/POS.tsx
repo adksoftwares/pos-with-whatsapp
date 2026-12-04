@@ -8,7 +8,6 @@ import { ReceiptPreviewModal } from '../../components/ReceiptPreviewModal';
 import { useNetwork } from '../../state/NetworkContext';
 import { db } from '../../db/offlineDb';
 import { useAuth } from '../../state/AuthContext';
-import { DEMO_CATEGORIES, seedDemoDataToDexie } from '../../utils/offlineDemoSeed';
 import type { CartItem, Category, Customer, HeldBill, Product } from './types';
 import { PosScanBar } from './PosScanBar';
 import { PosInvoiceTable } from './PosInvoiceTable';
@@ -54,7 +53,7 @@ export const POS = () => {
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const [catalog, setCatalog] = useState<Product[]>([]);
-  const [categories, setCategories] = useState<Category[]>(DEMO_CATEGORIES);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
 
@@ -78,27 +77,33 @@ export const POS = () => {
     const loadCatalog = async () => {
       try {
         const [pRes, cRes, custRes] = await Promise.all([
-          apiClient.get('/products', { params: { limit: 100, status: 'ACTIVE' } }),
-          apiClient.get('/categories').catch(() => ({ data: DEMO_CATEGORIES })),
+          apiClient.get('/products', { params: { limit: 150, status: 'ACTIVE' } }),
+          apiClient.get('/categories').catch(() => ({ data: [] })),
           apiClient.get('/customers').catch(() => ({ data: [] })),
         ]);
-        const loadedProds = pRes.data?.products || [];
+        const loadedProds: Product[] = pRes.data?.products || [];
         setCatalog(loadedProds);
-        if (Array.isArray(cRes.data) && cRes.data.length > 0) setCategories(cRes.data);
+        if (Array.isArray(cRes.data)) setCategories(cRes.data);
         if (Array.isArray(custRes.data)) setCustomers(custRes.data);
+
+        if (activeBusiness && loadedProds.length > 0) {
+          await db.products.bulkPut(
+            loadedProds.map((p) => ({
+              ...p,
+              businessId: activeBusiness.id,
+              updatedAt: new Date().toISOString(),
+            }))
+          ).catch(() => {});
+        }
       } catch {
         if (activeBusiness) {
-          let offlineProds = await db.products.where('businessId').equals(activeBusiness.id).toArray().catch(() => []);
-          if (offlineProds.length === 0) {
-            await seedDemoDataToDexie(activeBusiness.id);
-            offlineProds = await db.products.toArray().catch(() => []);
-          }
+          const offlineProds = await db.products.where('businessId').equals(activeBusiness.id).toArray().catch(() => []);
           setCatalog(offlineProds as any);
         }
       }
     };
     loadCatalog();
-  }, [isOnline, activeBusiness]);
+  }, [isOnline, activeBusiness?.id]);
 
   useEffect(() => {
     localStorage.setItem('pos_draft_cart', JSON.stringify(cart));
@@ -114,7 +119,6 @@ export const POS = () => {
     localStorage.setItem('pos_view_mode', viewMode);
   }, [viewMode]);
 
-  // Calculations
   const subtotal = round2(cart.reduce((sum, it) => sum + Number(it.lineSubtotal || 0), 0));
   const requestedDiscount =
     discountMode === 'PERCENT'
@@ -124,7 +128,6 @@ export const POS = () => {
   const grandTotal = round2(Math.max(0, subtotal - orderDiscount));
   const totalItems = round2(cart.reduce((sum, it) => sum + Number(it.quantity || 0), 0));
 
-  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F2' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) {
@@ -150,11 +153,8 @@ export const POS = () => {
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      if (searchInput.trim().length >= 2) {
-        performSearch(searchInput.trim());
-      } else {
-        setSearchResults([]);
-      }
+      if (searchInput.trim().length >= 2) performSearch(searchInput.trim());
+      else setSearchResults([]);
     }, 180);
     return () => clearTimeout(timer);
   }, [searchInput, catalog]);
@@ -183,10 +183,7 @@ export const POS = () => {
   };
 
   const openQuantityDialog = (product: Product) => {
-    if (product.status !== 'ACTIVE') {
-      toast.error(`${product.name} is INACTIVE.`);
-      return;
-    }
+    if (product.status !== 'ACTIVE') return toast.error(`${product.name} is inactive.`);
     setSelectedProduct(product);
     setQuantityDraft(product.unit?.toLowerCase() === 'kg' ? '0.5' : '1');
     setSearchResults([]);
@@ -205,12 +202,8 @@ export const POS = () => {
         p.name.trim().toLowerCase() === term.toLowerCase()
     );
     if (exact) {
-      // Auto-add qty 1 directly for exact barcode scanner speed unless weighed kg item!
-      if (exact.barcode?.trim() === term && exact.unit?.toLowerCase() !== 'kg') {
-        addToCart(exact, 1);
-      } else {
-        openQuantityDialog(exact);
-      }
+      if (exact.barcode?.trim() === term && exact.unit?.toLowerCase() !== 'kg') addToCart(exact, 1);
+      else openQuantityDialog(exact);
       return;
     }
 
@@ -249,18 +242,18 @@ export const POS = () => {
         return;
       }
     } catch {}
-    toast.error('Barcode not found in catalog');
+    toast.error('Barcode not found');
   };
 
   const addToCart = (product: Product, quantity = 1) => {
-    if (product.status !== 'ACTIVE') return toast.error(`${product.name} is INACTIVE.`);
+    if (product.status !== 'ACTIVE') return toast.error(`${product.name} is inactive.`);
     if (!Number.isFinite(quantity) || quantity <= 0) return toast.error('Invalid quantity.');
 
     setCart((prev) => {
       const existing = prev.find((it) => it.id === product.id);
       const nextQty = round2(existing ? existing.quantity + quantity : quantity);
       if (nextQty > Number(product.stockQuantity)) {
-        toast.error(`Stock limit reached (${product.stockQuantity} ${product.unit} available)`);
+        toast.error(`Only ${product.stockQuantity} ${product.unit} available`);
         return prev;
       }
 
@@ -273,7 +266,6 @@ export const POS = () => {
         });
       }
 
-      const gross = round2(quantity * Number(product.sellingPrice));
       return [
         ...prev,
         {
@@ -282,7 +274,7 @@ export const POS = () => {
           quantity,
           lineDiscount: 0,
           lineDiscountPercent: 0,
-          lineSubtotal: gross,
+          lineSubtotal: round2(quantity * Number(product.sellingPrice)),
         },
       ];
     });
@@ -297,7 +289,7 @@ export const POS = () => {
     if (!selectedProduct) return;
     const qty = Number(quantityDraft);
     if (!Number.isFinite(qty) || qty <= 0 || qty > Number(selectedProduct.stockQuantity)) {
-      toast.error(`Enter a quantity between 0.001 and ${selectedProduct.stockQuantity}`);
+      toast.error(`Enter quantity between 0.001 and ${selectedProduct.stockQuantity}`);
       return;
     }
     addToCart(selectedProduct, qty);
@@ -341,7 +333,7 @@ export const POS = () => {
   };
 
   const handleHoldBill = () => {
-    if (cart.length === 0) return toast.error('Add items before holding a bill.');
+    if (cart.length === 0) return toast.error('Add items before holding.');
     const customer = customers.find((c) => c.id === selectedCustomerId);
     const bill: HeldBill = {
       id: `hold-${Date.now()}`,
@@ -362,7 +354,7 @@ export const POS = () => {
     setDiscount(0);
     setCashTendered('');
     setSelectedCustomerId('');
-    toast.success(`${bill.billNumber} parked cleanly.`);
+    toast.success(`${bill.billNumber} parked`);
   };
 
   const handleRecallBill = (bill: HeldBill) => {
@@ -396,7 +388,7 @@ export const POS = () => {
     const created = res.data;
     setCustomers((prev) => [created, ...prev]);
     setSelectedCustomerId(created.id);
-    toast.success(`Selected customer: ${created.name}`);
+    toast.success(`Customer added: ${created.name}`);
   };
 
   const handleCheckoutSuccess = (orderData: any) => {
@@ -408,6 +400,10 @@ export const POS = () => {
     localStorage.removeItem('pos_draft_discount');
     setIsCheckingOut(false);
     setCompletedOrderId(orderData.id);
+    // Refresh stock counts from server
+    apiClient.get('/products', { params: { limit: 150, status: 'ACTIVE' } }).then((r) => {
+      if (r.data?.products) setCatalog(r.data.products);
+    }).catch(() => {});
   };
 
   return (
@@ -464,17 +460,16 @@ export const POS = () => {
           setSelectedCustomerId('');
           setIsClearConfirmOpen(false);
         }}
-        title="Void / Clear Bill"
-        description="Remove all items from the current active bill?"
-        confirmText="Void Bill"
+        title="Clear Register"
+        description="Remove all items from this active sale?"
+        confirmText="Clear Register"
         isDanger
       />
 
       {isScannerOpen && <BarcodeScanner onScan={handleCameraScan} onClose={() => setIsScannerOpen(false)} />}
 
-      {/* Food City / Supermarket Counter Workspace */}
-      <div className="h-[calc(100vh-56px)] min-h-0 w-full overflow-y-auto lg:overflow-hidden bg-slate-100 p-2.5 sm:p-3.5 flex flex-col lg:flex-row gap-3.5">
-        <section className="flex-1 min-w-0 min-h-[460px] lg:min-h-0 bg-white rounded-2xl border border-slate-200/90 shadow-xs flex flex-col overflow-hidden">
+      <div className="h-[calc(100vh-52px)] min-h-0 w-full overflow-y-auto lg:overflow-hidden bg-[#fafafa] p-3 flex flex-col lg:flex-row gap-3">
+        <section className="flex-1 min-w-0 min-h-[460px] lg:min-h-0 bg-white rounded-xl border border-zinc-200 flex flex-col overflow-hidden">
           <PosScanBar
             searchInput={searchInput}
             onSearchChange={setSearchInput}

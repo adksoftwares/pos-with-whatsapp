@@ -1,5 +1,5 @@
 import React from 'react';
-import { Minus, Plus, ShoppingCart, Trash2 } from 'lucide-react';
+import { Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react';
 import type { CartItem, Product } from './types';
 import { formatLKR } from '../../utils/currency';
 
@@ -23,52 +23,50 @@ export const PosInvoiceTable: React.FC<PosInvoiceTableProps> = ({
   onRemoveItem,
 }) => (
   <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-    {/* Table area - ZERO horizontal overflow at 1366x768 */}
     <div className="flex-1 min-h-0 overflow-y-auto">
       <table className="w-full text-sm border-collapse text-left table-fixed">
-        <thead className="sticky top-0 z-10 bg-[#0b1f3a] text-white text-[10px] uppercase tracking-wider font-bold">
+        <thead className="sticky top-0 z-10 bg-zinc-50 border-b border-zinc-200 text-zinc-500 text-[11px] uppercase tracking-wider font-semibold">
           <tr>
             <th className="py-2.5 pl-3 pr-1 w-9 text-center">#</th>
-            <th className="py-2.5 px-2">Item Description</th>
+            <th className="py-2.5 px-2">Item</th>
             <th className="py-2.5 px-2 text-right w-24">Price</th>
             <th className="py-2.5 px-2 text-center w-28">Qty</th>
             <th className="py-2.5 px-2 text-right w-20">Disc %</th>
-            <th className="py-2.5 px-2 text-right w-28">Amount</th>
-            <th className="py-2.5 pl-1 pr-2 w-10 text-center"></th>
+            <th className="py-2.5 px-2 text-right w-28">Total</th>
+            <th className="py-2.5 pl-1 pr-2 w-9"></th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-slate-100 bg-white">
+        <tbody className="divide-y divide-zinc-100 bg-white">
           {cart.length === 0 ? (
             <tr>
               <td colSpan={7} className="py-16 text-center">
-                <div className="mx-auto mb-3 h-14 w-14 rounded-2xl bg-blue-50 text-[#12315c] flex items-center justify-center">
-                  <ShoppingCart size={26} />
+                <div className="mx-auto mb-3 h-11 w-11 rounded-xl bg-zinc-100 text-zinc-500 flex items-center justify-center">
+                  <ShoppingBag size={20} />
                 </div>
-                <div className="text-sm font-bold text-slate-800">Food City Billing Counter Ready</div>
-                <p className="text-xs text-slate-400 mt-1 max-w-xs mx-auto">
-                  Scan product barcode, click Fast Add chips below, or toggle the Product Grid view.
+                <div className="text-sm font-medium text-zinc-900">Register Ready</div>
+                <p className="text-xs text-zinc-400 mt-1 max-w-xs mx-auto">
+                  Scan barcode, search item name above, or toggle the product catalog below.
                 </p>
               </td>
             </tr>
           ) : (
             cart.map((item, idx) => {
-              const stepAmount = item.unit.toLowerCase() === 'kg' ? 0.5 : 1;
+              const stepAmount = item.unit?.toLowerCase() === 'kg' ? 0.5 : 1;
               return (
-                <tr key={item.cartItemId} className="hover:bg-blue-50/35 transition-colors group">
-                  <td className="py-2.5 pl-3 pr-1 text-center text-xs font-bold text-slate-400">
+                <tr key={item.cartItemId} className="hover:bg-zinc-50/80 transition-colors">
+                  <td className="py-2.5 pl-3 pr-1 text-center text-xs text-zinc-400 font-mono">
                     {idx + 1}
                   </td>
                   <td className="py-2.5 px-2 min-w-0">
-                    <div className="font-bold text-slate-900 text-xs sm:text-sm truncate" title={item.name}>
+                    <div className="font-medium text-zinc-950 text-xs sm:text-sm truncate" title={item.name}>
                       {item.name}
                     </div>
-                    <div className="flex items-center gap-1.5 text-[10px] text-slate-400 mt-0.5 truncate">
-                      <span className="font-mono text-slate-500">{item.barcode || item.sku || 'No code'}</span>
-                      <span>• {item.unit}</span>
-                      {item.company && <span className="hidden sm:inline truncate">• {item.company}</span>}
+                    <div className="text-[11px] text-zinc-400 truncate mt-0.5">
+                      <span className="font-mono">{item.barcode || item.sku || 'No SKU'}</span>
+                      <span> · {item.unit}</span>
                     </div>
                   </td>
-                  <td className="py-2.5 px-2 text-right font-semibold text-slate-700 text-xs sm:text-sm tabular-nums whitespace-nowrap">
+                  <td className="py-2.5 px-2 text-right text-zinc-600 text-xs sm:text-sm tabular-nums whitespace-nowrap">
                     {formatLKR(item.sellingPrice)}
                   </td>
                   <td className="py-2.5 px-2">
@@ -76,7 +74,7 @@ export const PosInvoiceTable: React.FC<PosInvoiceTableProps> = ({
                       <button
                         type="button"
                         onClick={() => onUpdateQty(item.cartItemId, Math.round((item.quantity - stepAmount) * 1000) / 1000)}
-                        className="h-7 w-6 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
+                        className="h-7 w-6 rounded border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 flex items-center justify-center cursor-pointer"
                         aria-label={`Decrease quantity for ${item.name}`}
                       >
                         <Minus size={11} />
@@ -88,12 +86,12 @@ export const PosInvoiceTable: React.FC<PosInvoiceTableProps> = ({
                         aria-label={`Quantity for ${item.name}`}
                         value={item.quantity}
                         onChange={(e) => onUpdateQtyDirect(item.cartItemId, e.target.value)}
-                        className="w-12 h-7 text-center border border-slate-200 rounded-md font-bold text-xs text-slate-900 outline-none focus:border-blue-600 hide-arrows"
+                        className="w-12 h-7 text-center border border-zinc-200 rounded font-medium text-xs text-zinc-950 outline-none focus:border-zinc-900 hide-arrows"
                       />
                       <button
                         type="button"
                         onClick={() => onUpdateQty(item.cartItemId, Math.round((item.quantity + stepAmount) * 1000) / 1000)}
-                        className="h-7 w-6 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
+                        className="h-7 w-6 rounded border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 flex items-center justify-center cursor-pointer"
                         aria-label={`Increase quantity for ${item.name}`}
                       >
                         <Plus size={11} />
@@ -110,15 +108,15 @@ export const PosInvoiceTable: React.FC<PosInvoiceTableProps> = ({
                       value={item.lineDiscountPercent || ''}
                       onChange={(e) => onUpdateLineDiscountPercent(item.cartItemId, e.target.value)}
                       placeholder="0"
-                      className="w-14 h-7 text-right border border-slate-200 rounded-md px-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-blue-600 hide-arrows"
+                      className="w-14 h-7 text-right border border-zinc-200 rounded px-1.5 text-xs text-zinc-800 outline-none focus:border-zinc-900 hide-arrows"
                     />
                     {item.lineDiscount > 0 && (
-                      <div className="text-[10px] text-rose-600 font-bold tabular-nums">
+                      <div className="text-[10px] text-rose-600 font-medium tabular-nums">
                         -{formatLKR(item.lineDiscount)}
                       </div>
                     )}
                   </td>
-                  <td className="py-2.5 px-2 text-right font-black text-slate-900 text-xs sm:text-sm tabular-nums whitespace-nowrap">
+                  <td className="py-2.5 px-2 text-right font-semibold text-zinc-950 text-xs sm:text-sm tabular-nums whitespace-nowrap">
                     {formatLKR(item.lineSubtotal)}
                   </td>
                   <td className="py-2.5 pl-1 pr-2 text-center">
@@ -126,9 +124,9 @@ export const PosInvoiceTable: React.FC<PosInvoiceTableProps> = ({
                       type="button"
                       onClick={() => onRemoveItem(item.cartItemId)}
                       title="Remove item"
-                      className="h-7 w-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 inline-flex items-center justify-center transition-colors cursor-pointer"
+                      className="h-7 w-7 rounded-md text-zinc-400 hover:text-rose-600 hover:bg-rose-50 inline-flex items-center justify-center cursor-pointer"
                     >
-                      <Trash2 size={14} />
+                      <Trash2 size={13} />
                     </button>
                   </td>
                 </tr>
@@ -139,29 +137,30 @@ export const PosInvoiceTable: React.FC<PosInvoiceTableProps> = ({
       </table>
     </div>
 
-    {/* Fast Add Strip + Keyboard Hints */}
-    <div className="border-t border-slate-200 bg-slate-50 px-3 py-2 shrink-0 flex items-center justify-between gap-3">
-      <div className="flex items-center gap-1.5 overflow-x-auto min-w-0 py-0.5">
-        <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 shrink-0 mr-0.5">Fast Add:</span>
-        {catalog.slice(0, 6).map((prod) => (
-          <button
-            type="button"
-            key={prod.id}
-            onClick={() => onQuickAdd(prod)}
-            className="shrink-0 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:border-[#12315c] hover:bg-blue-50/50 text-xs font-semibold text-slate-700 transition-all flex items-center gap-1.5 cursor-pointer"
-          >
-            <span className="truncate max-w-[115px]">{prod.name.split(' ').slice(0, 2).join(' ')}</span>
-            <span className="text-[11px] font-bold text-emerald-700 tabular-nums">{formatLKR(prod.sellingPrice)}</span>
-          </button>
-        ))}
-      </div>
+    {catalog.length > 0 && (
+      <div className="border-t border-zinc-200 bg-zinc-50/70 px-3 py-2 shrink-0 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5 overflow-x-auto min-w-0 py-0.5">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 shrink-0 mr-1">Quick Add</span>
+          {catalog.slice(0, 6).map((prod) => (
+            <button
+              type="button"
+              key={prod.id}
+              onClick={() => onQuickAdd(prod)}
+              className="shrink-0 px-2.5 py-1 rounded-md border border-zinc-200 bg-white hover:border-zinc-900 text-xs font-medium text-zinc-800 transition-colors flex items-center gap-1.5 cursor-pointer"
+            >
+              <span className="truncate max-w-[115px]">{prod.name.split(' ').slice(0, 2).join(' ')}</span>
+              <span className="text-[11px] text-zinc-500 tabular-nums">{formatLKR(prod.sellingPrice)}</span>
+            </button>
+          ))}
+        </div>
 
-      <div className="hidden 2xl:flex items-center gap-2.5 text-[10px] text-slate-400 font-semibold shrink-0">
-        <span><kbd className="bg-white border border-slate-200 px-1 rounded text-slate-600">F2</kbd> Search</span>
-        <span><kbd className="bg-white border border-slate-200 px-1 rounded text-slate-600">F8</kbd> Hold</span>
-        <span><kbd className="bg-white border border-slate-200 px-1 rounded text-slate-600">F9</kbd> Recall</span>
-        <span><kbd className="bg-white border border-slate-200 px-1 rounded text-slate-600">F12</kbd> Pay</span>
+        <div className="hidden 2xl:flex items-center gap-2.5 text-[10px] text-zinc-400 font-medium shrink-0">
+          <span><kbd className="bg-white border border-zinc-200 px-1 rounded text-zinc-600">F2</kbd> Search</span>
+          <span><kbd className="bg-white border border-zinc-200 px-1 rounded text-zinc-600">F8</kbd> Hold</span>
+          <span><kbd className="bg-white border border-zinc-200 px-1 rounded text-zinc-600">F9</kbd> Recall</span>
+          <span><kbd className="bg-white border border-zinc-200 px-1 rounded text-zinc-600">F12</kbd> Charge</span>
+        </div>
       </div>
-    </div>
+    )}
   </div>
 );

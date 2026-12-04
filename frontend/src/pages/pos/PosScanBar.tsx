@@ -38,51 +38,46 @@ export const PosScanBar: React.FC<PosScanBarProps> = ({
   onOpenRecall,
   onRequestVoid,
 }) => (
-  <div className="p-3 border-b border-slate-200 bg-white flex flex-wrap items-center gap-2.5 shrink-0">
-    {/* Primary Search / Barcode Scanner Input */}
-    <form onSubmit={onSubmit} aria-busy={isSearching} className="flex-1 min-w-[260px] relative">
-      <Search size={17} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+  <div className="p-3 border-b border-zinc-200 bg-white flex flex-wrap items-center gap-2 shrink-0">
+    <form onSubmit={onSubmit} aria-busy={isSearching} className="flex-1 min-w-[240px] relative">
+      <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none" />
       <input
         ref={searchInputRef}
         value={searchInput}
         onChange={(e) => onSearchChange(e.target.value)}
         autoComplete="off"
-        placeholder="Scan barcode or search item by name / SKU... (Ctrl+K)"
-        className="h-11 w-full pl-10 pr-24 rounded-xl border-2 border-slate-200 bg-slate-50/70 focus:bg-white text-sm font-medium outline-none transition-all focus:border-[#12315c] focus:ring-4 focus:ring-blue-100/60 placeholder:text-slate-400"
+        placeholder="Scan barcode, SKU, or search item... (F2)"
+        className="h-10 w-full pl-9 pr-20 rounded-lg border border-zinc-200 bg-zinc-50/70 focus:bg-white text-sm outline-none transition-all focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 placeholder:text-zinc-400"
       />
       <button
         type="button"
         onClick={onOpenScanner}
-        title="Scan with Camera"
-        className="absolute right-1.5 top-1/2 -translate-y-1/2 h-8 px-2.5 rounded-lg bg-[#0b1f3a]/8 hover:bg-[#0b1f3a]/15 text-[#0b1f3a] font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+        title="Camera Barcode Scanner"
+        className="absolute right-1.5 top-1/2 -translate-y-1/2 h-7 px-2.5 rounded-md bg-white border border-zinc-200 hover:bg-zinc-100 text-zinc-700 font-medium text-xs flex items-center gap-1 cursor-pointer"
       >
-        <ScanLine size={15} />
+        <ScanLine size={13} />
         <span className="hidden sm:inline">Scan</span>
       </button>
 
       {searchResults.length > 0 && (
-        <div className="absolute z-40 top-full left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-xl shadow-2xl max-h-72 overflow-y-auto divide-y divide-slate-100">
+        <div className="absolute z-40 top-full left-0 right-0 mt-1 bg-white border border-zinc-200 rounded-xl shadow-lg max-h-72 overflow-y-auto divide-y divide-zinc-100">
           {searchResults.map((prod) => (
             <button
               type="button"
               key={prod.id}
               onClick={() => onSelectProduct(prod)}
-              className="w-full text-left px-3.5 py-2.5 hover:bg-blue-50/70 flex items-center justify-between gap-3 transition-colors cursor-pointer"
+              className="w-full text-left px-3.5 py-2.5 hover:bg-zinc-50 flex items-center justify-between gap-3 cursor-pointer"
             >
               <div className="min-w-0">
-                <div className="text-sm font-bold text-slate-900 truncate">{prod.name}</div>
-                <div className="flex items-center gap-2 text-[11px] text-slate-400 mt-0.5">
-                  <span className="font-mono bg-slate-100 px-1.5 py-0 rounded text-slate-600">
-                    {prod.barcode || prod.sku || 'No SKU'}
-                  </span>
-                  <span>
-                    Stock: <strong className={Number(prod.stockQuantity) <= 5 ? 'text-rose-600' : 'text-slate-700'}>{prod.stockQuantity} {prod.unit}</strong>
-                  </span>
+                <div className="text-sm font-medium text-zinc-950 truncate">{prod.name}</div>
+                <div className="flex items-center gap-2 text-[11px] text-zinc-400 mt-0.5">
+                  <span className="font-mono text-zinc-500">{prod.barcode || prod.sku || 'No SKU'}</span>
+                  <span>• {prod.stockQuantity} {prod.unit} in stock</span>
                 </div>
               </div>
               <div className="text-right shrink-0">
-                <div className="font-black text-sm text-[#0b1f3a] tabular-nums">{formatLKR(prod.sellingPrice)}</div>
-                <div className="text-[10px] text-slate-400">per {prod.unit}</div>
+                <div className="font-semibold text-sm text-zinc-950 tabular-nums">{formatLKR(prod.sellingPrice)}</div>
+                <div className="text-[10px] text-zinc-400">/{prod.unit}</div>
               </div>
             </button>
           ))}
@@ -90,55 +85,51 @@ export const PosScanBar: React.FC<PosScanBarProps> = ({
       )}
     </form>
 
-    {/* View Switcher: Ledger vs Split Grid */}
-    <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200/80 shrink-0">
+    <div className="flex items-center bg-zinc-100 p-0.5 rounded-lg border border-zinc-200/80 shrink-0">
       <button
         type="button"
         onClick={() => onToggleViewMode('LEDGER')}
-        className={`h-8 px-2.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-          viewMode === 'LEDGER' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+        className={`h-8 px-2.5 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+          viewMode === 'LEDGER' ? 'bg-white text-zinc-950 shadow-2xs' : 'text-zinc-500 hover:text-zinc-900'
         }`}
-        title="Full Invoice Table"
       >
-        <List size={14} />
+        <List size={13} />
         <span className="hidden xl:inline">Ledger</span>
       </button>
       <button
         type="button"
         onClick={() => onToggleViewMode('SPLIT')}
-        className={`h-8 px-2.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-          viewMode === 'SPLIT' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+        className={`h-8 px-2.5 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+          viewMode === 'SPLIT' ? 'bg-white text-zinc-950 shadow-2xs' : 'text-zinc-500 hover:text-zinc-900'
         }`}
-        title="Ledger + Quick Product Grid"
       >
-        <LayoutGrid size={14} />
-        <span className="hidden xl:inline">Grid</span>
+        <LayoutGrid size={13} />
+        <span className="hidden xl:inline">Catalog</span>
       </button>
     </div>
 
-    {/* Bill Actions */}
     <div className="flex items-center gap-1.5 shrink-0">
       <button
         type="button"
         onClick={onHoldBill}
         disabled={cartCount === 0}
-        title="Park / Hold Bill (F8)"
-        className="h-10 px-3 rounded-xl border border-amber-200 bg-amber-50/70 hover:bg-amber-100 text-amber-900 font-bold text-xs flex items-center gap-1.5 transition-colors disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+        title="Hold / Park Sale (F8)"
+        className="h-9 px-2.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 font-medium text-xs flex items-center gap-1.5 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
       >
-        <PauseCircle size={15} className="text-amber-600" />
+        <PauseCircle size={14} className="text-amber-600" />
         <span>Hold</span>
       </button>
 
       <button
         type="button"
         onClick={onOpenRecall}
-        title="Resume Parked Bills (F9)"
-        className="h-10 px-3 rounded-xl border border-slate-200 bg-white hover:bg-blue-50 hover:border-blue-300 text-slate-700 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+        title="Parked Sales (F9)"
+        className="h-9 px-2.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 font-medium text-xs flex items-center gap-1.5 cursor-pointer"
       >
-        <PlayCircle size={15} className="text-blue-600" />
+        <PlayCircle size={14} className="text-zinc-700" />
         <span>Held</span>
         {heldCount > 0 && (
-          <span className="px-1.5 py-0.2 rounded-full bg-amber-500 text-white text-[10px] font-black">
+          <span className="px-1.5 rounded-full bg-zinc-900 text-white text-[10px] font-semibold">
             {heldCount}
           </span>
         )}
@@ -148,11 +139,11 @@ export const PosScanBar: React.FC<PosScanBarProps> = ({
         type="button"
         onClick={onRequestVoid}
         disabled={cartCount === 0}
-        title="Clear / Void Bill"
-        className="h-10 px-2.5 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-300 text-slate-500 hover:text-rose-700 font-bold text-xs flex items-center gap-1 transition-colors disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+        title="Clear Register"
+        className="h-9 px-2.5 rounded-lg border border-zinc-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-zinc-500 hover:text-rose-600 font-medium text-xs flex items-center gap-1 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
       >
-        <Trash2 size={15} className="text-rose-500" />
-        <span className="hidden sm:inline">Void</span>
+        <Trash2 size={14} />
+        <span className="hidden sm:inline">Clear</span>
       </button>
     </div>
   </div>

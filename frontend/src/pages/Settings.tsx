@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { UserPlus, Users } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card';
 import { Input } from '../components/ui/Input';
 import { Select } from '../components/ui/Select';
 import { Button } from '../components/ui/Button';
+import { Badge } from '../components/ui/Badge';
 import { PageHeader } from '../components/ui/PageHeader';
 import { LoadingState } from '../components/ui/LoadingState';
 import { useAuth } from '../state/AuthContext';
@@ -11,12 +13,28 @@ import { apiClient } from '../api/client';
 import toast from 'react-hot-toast';
 import { getLanguage, setLanguage, supportedLanguages, type Language } from '../utils/i18n';
 
+interface StaffMember {
+  id: string;
+  role: string;
+  user: {
+    id: string;
+    name: string;
+    email: string;
+    phone?: string;
+    isActive: boolean;
+  };
+}
+
 export const Settings = () => {
   const navigate = useNavigate();
   const { activeBusiness } = useAuth();
   const [isLoading, setIsLoading] = useState(false);
   const [isFetching, setIsFetching] = useState(true);
   const [language, setSelectedLanguage] = useState<Language>(getLanguage());
+
+  const [staff, setStaff] = useState<StaffMember[]>([]);
+  const [staffForm, setStaffForm] = useState({ name: '', email: '', password: '', role: 'CASHIER' });
+  const [addingStaff, setAddingStaff] = useState(false);
 
   const [businessForm, setBusinessForm] = useState({
     name: '',
@@ -39,31 +57,33 @@ export const Settings = () => {
     receiptShowCustomer: true,
     receiptShowSku: false,
     receiptFooterMessage: '',
-    receiptThankYouMessage: 'Thank you for shopping at ADK Supermarket!',
+    receiptThankYouMessage: 'Thank you for shopping with us!',
     posAutoPrint: false,
     whatsappEnabled: true,
     whatsappMessageTemplate: 'Hello {business_name} customer, your bill for {date} is {total}. Thank you!',
   });
 
-  useEffect(() => {
-    if (!activeBusiness) return;
-    const fetchSettings = async () => {
-      try {
-        setIsFetching(true);
-        const res = await apiClient.get('/settings');
-        const s = res.data;
-        const b = s.business || activeBusiness;
+  const loadSettingsAndStaff = async () => {
+    try {
+      setIsFetching(true);
+      const [settingsRes, usersRes] = await Promise.allSettled([
+        apiClient.get('/settings'),
+        apiClient.get('/settings/users'),
+      ]);
 
+      if (settingsRes.status === 'fulfilled') {
+        const s = settingsRes.value.data;
+        const b = s.business || activeBusiness;
         setBusinessForm({
-          name: b.name || '',
-          businessType: b.businessType || 'Supermarket / Grocery',
-          phone: b.phone || '',
-          email: b.email || '',
-          address: b.address || '',
-          city: b.city || '',
-          country: b.country || 'Sri Lanka',
-          currency: b.currency || 'LKR',
-          timezone: b.timezone || 'Asia/Colombo',
+          name: b?.name || '',
+          businessType: b?.businessType || 'Supermarket / Grocery',
+          phone: b?.phone || '',
+          email: b?.email || '',
+          address: b?.address || '',
+          city: b?.city || '',
+          country: b?.country || 'Sri Lanka',
+          currency: b?.currency || 'LKR',
+          timezone: b?.timezone || 'Asia/Colombo',
         });
 
         setSettingsForm({
@@ -80,13 +100,21 @@ export const Settings = () => {
           whatsappEnabled: s.whatsappEnabled ?? true,
           whatsappMessageTemplate: s.whatsappMessageTemplate || 'Hello {business_name} customer, your bill is {total}.',
         });
-      } catch {
-        toast.error('Failed to load settings');
-      } finally {
-        setIsFetching(false);
       }
-    };
-    fetchSettings();
+
+      if (usersRes.status === 'fulfilled' && Array.isArray(usersRes.value.data)) {
+        setStaff(usersRes.value.data);
+      }
+    } catch {
+      toast.error('Failed to load settings');
+    } finally {
+      setIsFetching(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!activeBusiness) return;
+    loadSettingsAndStaff();
   }, [activeBusiness]);
 
   const handleSave = async (e: React.FormEvent) => {
@@ -94,7 +122,7 @@ export const Settings = () => {
     setIsLoading(true);
     try {
       await apiClient.patch('/settings', { ...settingsForm, businessProfile: businessForm });
-      toast.success('Store settings saved!');
+      toast.success('Store settings saved to cloud database');
     } catch (err: any) {
       toast.error(err.message || 'Failed to save settings');
     } finally {
@@ -102,11 +130,31 @@ export const Settings = () => {
     }
   };
 
+  const handleAddStaff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!staffForm.name.trim() || !staffForm.email.trim() || staffForm.password.length < 6) {
+      toast.error('Enter name, valid email, and password (6+ chars)');
+      return;
+    }
+    setAddingStaff(true);
+    try {
+      await apiClient.post('/settings/users', staffForm);
+      toast.success(`Added ${staffForm.name} as ${staffForm.role}`);
+      setStaffForm({ name: '', email: '', password: '', role: 'CASHIER' });
+      const res = await apiClient.get('/settings/users');
+      setStaff(Array.isArray(res.data) ? res.data : []);
+    } catch (err: any) {
+      toast.error(err.message || 'Could not add staff member');
+    } finally {
+      setAddingStaff(false);
+    }
+  };
+
   if (isFetching) return <LoadingState text="Loading store settings..." />;
 
   return (
     <div className="space-y-5 pb-10">
-      <PageHeader title="Store Settings" subtitle="Configure store details, thermal receipts & WhatsApp bill sharing" />
+      <PageHeader title="Store Settings" subtitle="Configure store profile, receipts, WhatsApp & staff access" />
 
       <form onSubmit={handleSave} className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <Card>
@@ -137,21 +185,21 @@ export const Settings = () => {
               value={settingsForm.receiptPaperWidth}
               onChange={(e) => setSettingsForm({ ...settingsForm, receiptPaperWidth: e.target.value })}
             />
-            <div className="grid grid-cols-2 gap-2 text-xs font-semibold text-slate-700">
+            <div className="grid grid-cols-2 gap-2 text-xs font-medium text-zinc-700">
               <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" checked={settingsForm.posAutoPrint} onChange={(e) => setSettingsForm({ ...settingsForm, posAutoPrint: e.target.checked })} />
+                <input type="checkbox" checked={settingsForm.posAutoPrint} onChange={(e) => setSettingsForm({ ...settingsForm, posAutoPrint: e.target.checked })} className="accent-zinc-900" />
                 Auto-print after sale
               </label>
               <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" checked={settingsForm.receiptShowPhone} onChange={(e) => setSettingsForm({ ...settingsForm, receiptShowPhone: e.target.checked })} />
+                <input type="checkbox" checked={settingsForm.receiptShowPhone} onChange={(e) => setSettingsForm({ ...settingsForm, receiptShowPhone: e.target.checked })} className="accent-zinc-900" />
                 Show Store Phone
               </label>
               <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" checked={settingsForm.receiptShowAddress} onChange={(e) => setSettingsForm({ ...settingsForm, receiptShowAddress: e.target.checked })} />
+                <input type="checkbox" checked={settingsForm.receiptShowAddress} onChange={(e) => setSettingsForm({ ...settingsForm, receiptShowAddress: e.target.checked })} className="accent-zinc-900" />
                 Show Address
               </label>
               <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" checked={settingsForm.receiptShowCustomer} onChange={(e) => setSettingsForm({ ...settingsForm, receiptShowCustomer: e.target.checked })} />
+                <input type="checkbox" checked={settingsForm.receiptShowCustomer} onChange={(e) => setSettingsForm({ ...settingsForm, receiptShowCustomer: e.target.checked })} className="accent-zinc-900" />
                 Show Customer
               </label>
             </div>
@@ -166,17 +214,17 @@ export const Settings = () => {
         <Card>
           <CardHeader><CardTitle>WhatsApp Bill Integration</CardTitle></CardHeader>
           <CardContent className="space-y-3.5">
-            <label className="flex items-center gap-2 text-sm font-semibold text-slate-800 cursor-pointer">
-              <input type="checkbox" checked={settingsForm.whatsappEnabled} onChange={(e) => setSettingsForm({ ...settingsForm, whatsappEnabled: e.target.checked })} />
+            <label className="flex items-center gap-2 text-sm font-medium text-zinc-800 cursor-pointer">
+              <input type="checkbox" checked={settingsForm.whatsappEnabled} onChange={(e) => setSettingsForm({ ...settingsForm, whatsappEnabled: e.target.checked })} className="accent-zinc-900" />
               Enable 1-Click WhatsApp Receipt Sending
             </label>
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Default Message Header</label>
+              <label className="block text-xs font-medium text-zinc-600 mb-1.5">Default Message Template</label>
               <textarea
                 rows={3}
                 value={settingsForm.whatsappMessageTemplate}
                 onChange={(e) => setSettingsForm({ ...settingsForm, whatsappMessageTemplate: e.target.value })}
-                className="w-full rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-blue-600"
+                className="w-full rounded-lg border border-zinc-200 bg-white p-3 text-sm text-zinc-900 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10"
               />
             </div>
           </CardContent>
@@ -200,11 +248,84 @@ export const Settings = () => {
         </Card>
 
         <div className="lg:col-span-2 flex justify-end">
-          <Button type="submit" variant="success" size="lg" isLoading={isLoading}>
-            Save All Settings
+          <Button type="submit" variant="primary" size="lg" isLoading={isLoading}>
+            Save Store Settings
           </Button>
         </div>
       </form>
+
+      {/* Staff Accounts Management */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <CardTitle className="flex items-center gap-2">
+              <Users size={16} /> Staff & Cashier Accounts ({staff.length})
+            </CardTitle>
+          </div>
+        </CardHeader>
+        <CardContent className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="space-y-2">
+            {staff.map((m) => (
+              <div key={m.id} className="flex items-center justify-between p-3 rounded-lg border border-zinc-200 bg-zinc-50">
+                <div>
+                  <div className="text-sm font-medium text-zinc-900">{m.user.name}</div>
+                  <div className="text-xs text-zinc-500">{m.user.email}</div>
+                </div>
+                <Badge variant={m.role === 'OWNER' ? 'default' : m.role === 'MANAGER' ? 'info' : 'neutral'}>
+                  {m.role}
+                </Badge>
+              </div>
+            ))}
+          </div>
+
+          <form onSubmit={handleAddStaff} className="space-y-3 p-4 rounded-lg border border-zinc-200 bg-white">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
+              <UserPlus size={14} /> Add Team Member
+            </h4>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Input
+                label="Full Name"
+                placeholder="e.g. Nimal Perera"
+                value={staffForm.name}
+                onChange={(e) => setStaffForm({ ...staffForm, name: e.target.value })}
+                required
+              />
+              <Select
+                label="Role"
+                value={staffForm.role}
+                onChange={(e) => setStaffForm({ ...staffForm, role: e.target.value })}
+                options={[
+                  { value: 'CASHIER', label: 'Cashier (Billing)' },
+                  { value: 'MANAGER', label: 'Manager (Stock & Reports)' },
+                ]}
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Input
+                label="Login Email"
+                type="email"
+                placeholder="cashier@store.lk"
+                value={staffForm.email}
+                onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })}
+                required
+              />
+              <Input
+                label="Password"
+                type="password"
+                placeholder="Min 6 characters"
+                value={staffForm.password}
+                onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })}
+                required
+              />
+            </div>
+            <div className="flex justify-end">
+              <Button type="submit" variant="primary" size="sm" isLoading={addingStaff}>
+                <UserPlus size={14} /> Create Staff Login
+              </Button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
     </div>
   );
 };

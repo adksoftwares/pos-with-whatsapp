@@ -14,7 +14,7 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
     return (
       <div className="space-y-1.5 w-full">
         {label && (
-          <label htmlFor={selectId} className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+          <label htmlFor={selectId} className="block text-xs font-medium text-zinc-700">
             {label}
           </label>
         )}
@@ -23,19 +23,21 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
             ref={ref}
             id={selectId}
             className={cn(
-              'w-full h-10 appearance-none rounded-xl border border-slate-200 bg-white pl-3 pr-9 text-sm font-medium text-slate-900 outline-none transition-all focus:border-blue-600 focus:ring-4 focus:ring-blue-100/60',
+              'w-full h-9 appearance-none rounded-lg border border-zinc-200 bg-white pl-3 pr-8 text-sm text-zinc-900 outline-none transition-all focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10',
               error && 'border-rose-500',
               className
             )}
             {...props}
           >
-            {options ? options.map((opt) => (
-              <option key={opt.value} value={opt.value}>{opt.label}</option>
-            )) : children}
+            {options
+              ? options.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))
+              : children}
           </select>
-          <ChevronDown size={16} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+          <ChevronDown size={15} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none" />
         </div>
-        {error && <p className="text-xs font-medium text-rose-600">{error}</p>}
+        {error && <p className="text-xs text-rose-600">{error}</p>}
       </div>
     );
   }

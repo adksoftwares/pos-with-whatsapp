@@ -186,7 +186,7 @@ export const Purchases: React.FC = () => {
           <TableBody>
             {purchases.map((p) => (
               <TableRow key={p.id}>
-                <TableCell className="font-bold text-[#0b1f3a]">{p.reference || 'GRN'}</TableCell>
+                <TableCell className="font-semibold text-zinc-950 font-mono text-xs">{p.reference || 'GRN'}</TableCell>
                 <TableCell className="text-xs text-slate-500">{new Date(p.createdAt).toLocaleString()}</TableCell>
                 <TableCell className="font-semibold text-slate-800">{p.supplier?.name || 'Supplier'}</TableCell>
                 <TableCell className="text-xs text-slate-600">{p.items?.length || 0} products</TableCell>

@@ -9,7 +9,7 @@ import { EmptyState } from '../../components/ui/EmptyState';
 import { LoadingState } from '../../components/ui/LoadingState';
 import { formatLKR } from '../../utils/currency';
 import { apiClient } from '../../api/client';
-import { Plus, Search, Edit, Power, PowerOff, Package, ArrowLeftRight, TrendingUp, AlertTriangle, Clock } from 'lucide-react';
+import { Plus, Search, Edit, Power, PowerOff, Package, ArrowLeftRight, TrendingUp, AlertTriangle, Clock, Tags } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { ProductFormModal } from './ProductFormModal';
 import { Modal } from '../../components/ui/Modal';
@@ -32,6 +32,9 @@ export const ProductList = () => {
   const [stockProduct, setStockProduct] = useState<any | null>(null);
   const [stockDelta, setStockDelta] = useState('');
   const [stockReason, setStockReason] = useState('Stock count correction');
+  const [isCatOpen, setIsCatOpen] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [categories, setCategories] = useState<any[]>([]);
   const { refresh: refreshSub } = useSubscription();
   const isFirstMount = useRef(true);
 
@@ -108,6 +111,30 @@ export const ProductList = () => {
     }
   };
 
+  const openCategoryModal = async () => {
+    setIsCatOpen(true);
+    try {
+      const res = await apiClient.get('/categories');
+      setCategories(Array.isArray(res.data) ? res.data : []);
+    } catch {
+      setCategories([]);
+    }
+  };
+
+  const handleCreateCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCategoryName.trim()) return;
+    try {
+      await apiClient.post('/categories', { name: newCategoryName.trim() });
+      setNewCategoryName('');
+      const res = await apiClient.get('/categories');
+      setCategories(Array.isArray(res.data) ? res.data : []);
+      toast.success('Category added');
+    } catch (err: any) {
+      toast.error(err.message || 'Could not add category');
+    }
+  };
+
   const isExpiringSoon = (expiryDate?: string) => {
     if (!expiryDate) return false;
     const diff = new Date(expiryDate).getTime() - Date.now();
@@ -126,11 +153,36 @@ export const ProductList = () => {
         }}
       />
 
+      <Modal isOpen={isCatOpen} onClose={() => setIsCatOpen(false)} title="Product Categories" maxWidth="sm">
+        <div className="space-y-4">
+          <form onSubmit={handleCreateCategory} className="flex gap-2">
+            <Input
+              placeholder="New category name (e.g. Bakery)"
+              value={newCategoryName}
+              onChange={(e) => setNewCategoryName(e.target.value)}
+              required
+            />
+            <Button type="submit" size="sm">Add</Button>
+          </form>
+          <div className="space-y-1.5 max-h-56 overflow-y-auto">
+            {categories.length === 0 ? (
+              <p className="text-xs text-zinc-500 text-center py-4">No categories yet.</p>
+            ) : (
+              categories.map((c: any) => (
+                <div key={c.id} className="flex items-center justify-between px-3 py-2 rounded-lg border border-zinc-200 bg-zinc-50 text-sm text-zinc-800">
+                  <span className="font-medium">{c.name}</span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </Modal>
+
       <Modal isOpen={!!stockProduct} onClose={() => setStockProduct(null)} title={`Adjust Stock: ${stockProduct?.name || ''}`} maxWidth="sm">
         <form onSubmit={handleAdjustStock} className="space-y-4">
-          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs flex justify-between">
-            <span className="text-slate-500">Current Stock</span>
-            <strong className="text-slate-900">{stockProduct?.stockQuantity} {stockProduct?.unit}</strong>
+          <div className="p-3 rounded-lg bg-zinc-50 border border-zinc-200 text-xs flex justify-between">
+            <span className="text-zinc-500">Current Stock</span>
+            <strong className="text-zinc-900 tabular-nums">{stockProduct?.stockQuantity} {stockProduct?.unit}</strong>
           </div>
           <Input
             label="Adjustment Delta (+/-)"
@@ -157,16 +209,21 @@ export const ProductList = () => {
         title="Products & Inventory"
         subtitle="Manage retail SKUs, barcodes, pricing, weights & expiry dates"
         actions={
-          <Button
-            variant="success"
-            size="sm"
-            onClick={() => {
-              setSelectedProduct(null);
-              setIsFormOpen(true);
-            }}
-          >
-            <Plus size={15} /> Add Product
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={openCategoryModal}>
+              <Tags size={14} /> Categories
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                setSelectedProduct(null);
+                setIsFormOpen(true);
+              }}
+            >
+              <Plus size={15} /> Add Product
+            </Button>
+          </div>
         }
       />
 
@@ -179,7 +236,7 @@ export const ProductList = () => {
         </div>
       )}
 
-      <div className="bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs grid grid-cols-1 md:grid-cols-4 gap-3">
+      <div className="bg-white p-3.5 rounded-lg border border-zinc-200 grid grid-cols-1 md:grid-cols-4 gap-3">
         <div className="md:col-span-2">
           <Input placeholder="Search product, barcode, or SKU..." leftIcon={<Search size={16} />} value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>

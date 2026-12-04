@@ -20,19 +20,21 @@ export const QuantityWeightModal: React.FC<{
   return (
     <Modal isOpen={!!product} onClose={onClose} title="Add Item to Bill" maxWidth="sm">
       <div className="space-y-4">
-        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-          <div className="font-bold text-slate-900 text-base">{product.name}</div>
-          <div className="mt-1 flex justify-between text-xs text-slate-500">
-            <span className="font-mono">{product.barcode || product.sku || 'No code'}</span>
-            <span>Available: <strong className="text-slate-800">{product.stockQuantity} {product.unit}</strong></span>
+        <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3.5">
+          <div className="font-semibold text-zinc-900 text-sm">{product.name}</div>
+          <div className="mt-1 flex justify-between text-xs text-zinc-500">
+            <span className="font-mono">{product.barcode || product.sku || 'No SKU'}</span>
+            <span>
+              Available: <strong className="text-zinc-900 tabular-nums">{product.stockQuantity} {product.unit}</strong>
+            </span>
           </div>
-          <div className="mt-2 text-lg font-black text-[#0b1f3a]">
-            {formatLKR(product.sellingPrice)} <span className="text-xs font-medium text-slate-500">/ {product.unit}</span>
+          <div className="mt-2 text-lg font-semibold text-zinc-950 tabular-nums">
+            {formatLKR(product.sellingPrice)} <span className="text-xs font-normal text-zinc-500">/ {product.unit}</span>
           </div>
         </div>
 
         <div>
-          <label htmlFor="product-quantity" className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-600">
+          <label htmlFor="product-quantity" className="mb-1.5 block text-xs font-medium text-zinc-600">
             {isKg ? 'Weight (kg)' : 'Quantity'}
           </label>
           <input
@@ -51,7 +53,7 @@ export const QuantityWeightModal: React.FC<{
                 onConfirm();
               }
             }}
-            className="h-12 w-full rounded-xl border-2 border-[#12315c] px-3 text-xl font-black text-center outline-none focus:ring-4 focus:ring-blue-100"
+            className="h-12 w-full rounded-lg border border-zinc-300 bg-white px-3 text-xl font-semibold text-zinc-950 text-center tabular-nums outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10"
           />
           <div className="grid grid-cols-5 gap-1.5 mt-2">
             {(isKg ? ['0.25', '0.5', '1', '2', '5'] : ['1', '2', '3', '5', '10']).map((preset) => (
@@ -59,7 +61,7 @@ export const QuantityWeightModal: React.FC<{
                 key={preset}
                 type="button"
                 onClick={() => onChangeQuantity(preset)}
-                className="py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 text-xs font-bold text-slate-700 cursor-pointer"
+                className="py-1.5 rounded-md border border-zinc-200 bg-white hover:bg-zinc-100 text-xs font-medium text-zinc-800 tabular-nums cursor-pointer transition-colors"
               >
                 {preset}{isKg ? 'kg' : ''}
               </button>
@@ -104,9 +106,9 @@ export const QuickCustomerModal: React.FC<{
       <form onSubmit={handleSubmit} className="space-y-4">
         <Input label="Customer Name" placeholder="e.g. Suresh Kumar" value={name} onChange={(e) => setName(e.target.value)} required autoFocus />
         <Input label="WhatsApp / Mobile Number" placeholder="e.g. 0771234567" value={phone} onChange={(e) => setPhone(e.target.value)} />
-        <div className="flex justify-end gap-2 pt-2">
+        <div className="flex justify-end gap-2 pt-2 border-t border-zinc-100">
           <Button variant="secondary" type="button" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" type="submit" isLoading={saving}>Save & Select</Button>
+          <Button variant="primary" type="submit" isLoading={saving}>Save Customer</Button>
         </div>
       </form>
     </Modal>
@@ -120,45 +122,45 @@ export const HeldBillsModal: React.FC<{
   onRecall: (bill: HeldBill) => void;
   onDelete: (id: string) => void;
 }> = ({ isOpen, heldBills, onClose, onRecall, onDelete }) => (
-  <Modal isOpen={isOpen} onClose={onClose} title={`Parked / Held Bills (${heldBills.length})`} maxWidth="xl">
+  <Modal isOpen={isOpen} onClose={onClose} title={`Parked Bills (${heldBills.length})`} maxWidth="xl">
     <div className="space-y-4">
       {heldBills.length === 0 ? (
-        <div className="py-10 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200">
-          <div className="w-12 h-12 bg-amber-50 text-amber-600 rounded-xl flex items-center justify-center mx-auto mb-2.5">
-            <PauseCircle size={24} />
+        <div className="py-10 text-center bg-zinc-50 rounded-lg border border-dashed border-zinc-200">
+          <div className="w-10 h-10 bg-zinc-100 text-zinc-600 rounded-lg flex items-center justify-center mx-auto mb-2.5">
+            <PauseCircle size={20} />
           </div>
-          <p className="font-bold text-slate-700 text-sm">No parked bills in queue</p>
-          <p className="text-xs text-slate-400 mt-1">Press Hold (F8) to suspend an active customer bill.</p>
+          <p className="font-medium text-zinc-800 text-sm">No parked bills in queue</p>
+          <p className="text-xs text-zinc-500 mt-1">Press Hold (F8) to suspend an active customer bill.</p>
         </div>
       ) : (
         <div className="space-y-2.5 max-h-[58vh] overflow-y-auto pr-1">
           {heldBills.map((bill) => (
-            <div key={bill.id} className="p-3.5 bg-white border border-slate-200 hover:border-blue-400 rounded-2xl space-y-2.5">
+            <div key={bill.id} className="p-3.5 bg-white border border-zinc-200 hover:border-zinc-400 rounded-lg space-y-2.5 transition-colors">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="bg-amber-100 text-amber-900 border border-amber-300 font-black text-xs px-2.5 py-0.5 rounded-lg">
+                  <span className="bg-amber-50 text-amber-800 border border-amber-200 font-semibold text-xs px-2 py-0.5 rounded-md font-mono">
                     {bill.billNumber}
                   </span>
-                  <span className="text-xs text-slate-500 flex items-center gap-1">
+                  <span className="text-xs text-zinc-500 flex items-center gap-1">
                     <Clock size={12} /> {new Date(bill.heldAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                   </span>
-                  <span className="text-xs font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded">
+                  <span className="text-xs font-medium text-zinc-600 bg-zinc-100 px-2 py-0.5 rounded-md tabular-nums">
                     {bill.totalItems} items
                   </span>
                 </div>
-                <span className="text-base font-black text-slate-900 tabular-nums">{formatLKR(bill.total)}</span>
+                <span className="text-base font-semibold text-zinc-950 tabular-nums">{formatLKR(bill.total)}</span>
               </div>
 
               <div className="flex flex-wrap gap-1.5">
                 {bill.items.map((it, idx) => (
-                  <span key={idx} className="bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-md text-xs text-slate-700">
-                    {it.name} <strong className="text-blue-700">×{it.quantity}</strong>
+                  <span key={idx} className="bg-zinc-50 border border-zinc-200 px-2 py-0.5 rounded text-xs text-zinc-700">
+                    {it.name} <strong className="text-zinc-950 font-semibold tabular-nums">×{it.quantity}</strong>
                   </span>
                 ))}
               </div>
 
-              <div className="flex justify-end gap-2 pt-1.5 border-t border-slate-100">
-                <Button variant="ghost" size="xs" onClick={() => onDelete(bill.id)} className="text-rose-600">
+              <div className="flex justify-end gap-2 pt-2 border-t border-zinc-100">
+                <Button variant="ghost" size="xs" onClick={() => onDelete(bill.id)} className="text-rose-600 hover:text-rose-700">
                   <Trash2 size={13} /> Discard
                 </Button>
                 <Button variant="primary" size="xs" onClick={() => onRecall(bill)}>

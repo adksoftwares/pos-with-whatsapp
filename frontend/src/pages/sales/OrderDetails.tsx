@@ -100,7 +100,7 @@ export const OrderDetails: React.FC = () => {
             <div className="flex justify-between text-slate-600"><span>Customer</span><strong className="text-slate-900">{order.customer?.name || 'Walk-in'}</strong></div>
             <div className="flex justify-between text-slate-600"><span>Subtotal</span><strong className="tabular-nums">{formatLKR(order.subtotal)}</strong></div>
             <div className="flex justify-between text-rose-600"><span>Discount</span><strong className="tabular-nums">-{formatLKR(order.discountTotal || 0)}</strong></div>
-            <div className="pt-3 border-t border-slate-100 flex justify-between text-base font-black text-[#0b1f3a]">
+            <div className="pt-3 border-t border-zinc-100 flex justify-between text-base font-semibold text-zinc-950">
               <span>Grand Total</span>
               <span className="tabular-nums">{formatLKR(order.grandTotal)}</span>
             </div>
