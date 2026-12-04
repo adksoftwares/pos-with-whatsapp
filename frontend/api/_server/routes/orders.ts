@@ -216,26 +216,28 @@ router.post(
         },
       });
 
-      for (const vi of priced.validatedItems) {
-        const resCount = await tx.product.updateMany({
-          where: { id: vi.productId, businessId, stockQuantity: { gte: vi.quantity } },
-          data: { stockQuantity: { decrement: vi.quantity } },
-        });
-        if (resCount.count === 0) throw ApiError.conflict(`Concurrent stock depletion for ${vi.name}`);
+      await Promise.all(
+        priced.validatedItems.map(async (vi) => {
+          const resCount = await tx.product.updateMany({
+            where: { id: vi.productId, businessId, stockQuantity: { gte: vi.quantity } },
+            data: { stockQuantity: { decrement: vi.quantity } },
+          });
+          if (resCount.count === 0) throw ApiError.conflict(`Concurrent stock depletion for ${vi.name}`);
+        })
+      );
 
-        await tx.inventoryTransaction.create({
-          data: {
-            businessId,
-            productId: vi.productId,
-            type: 'SALE',
-            quantity: -vi.quantity,
-            referenceType: 'ORDER',
-            referenceId: createdOrder.id,
-            note: `POS Sale ${orderNumber}`,
-            createdById: cashierId,
-          },
-        });
-      }
+      await tx.inventoryTransaction.createMany({
+        data: priced.validatedItems.map((vi) => ({
+          businessId,
+          productId: vi.productId,
+          type: 'SALE',
+          quantity: -vi.quantity,
+          referenceType: 'ORDER',
+          referenceId: createdOrder.id,
+          note: `POS Sale ${orderNumber}`,
+          createdById: cashierId,
+        })),
+      });
 
       if (body.customerId) {
         await tx.customer.update({
@@ -257,7 +259,7 @@ router.post(
           customer: true,
         },
       });
-    });
+    }, { maxWait: 10000, timeout: 20000 });
 
     return created(res, serializeOrder(order), 'Sale completed');
   })

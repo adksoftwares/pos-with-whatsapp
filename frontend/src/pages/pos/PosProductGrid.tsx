@@ -17,7 +17,7 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({ products, catego
       : products.filter((p) => p.categoryId === selectedCat || p.category?.id === selectedCat);
 
   return (
-    <div className="border-t border-zinc-200 bg-zinc-50 flex flex-col h-[235px] sm:h-[255px] shrink-0">
+    <div className="border-t border-zinc-200 bg-zinc-50 flex flex-col h-[185px] sm:h-[200px] shrink-0">
       <div className="px-3 py-2 border-b border-zinc-200 flex items-center gap-1.5 overflow-x-auto bg-white shrink-0">
         <button
           type="button"

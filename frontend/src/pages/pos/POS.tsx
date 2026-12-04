@@ -491,6 +491,7 @@ export const POS = () => {
           <PosInvoiceTable
             cart={cart}
             catalog={catalog}
+            showQuickAdd={viewMode === 'LEDGER'}
             onQuickAdd={(prod) => (prod.unit?.toLowerCase() === 'kg' ? openQuantityDialog(prod) : addToCart(prod, 1))}
             onUpdateQty={updateQty}
             onUpdateQtyDirect={updateQtyDirect}

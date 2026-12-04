@@ -6,6 +6,7 @@ import { formatLKR } from '../../utils/currency';
 interface PosInvoiceTableProps {
   cart: CartItem[];
   catalog: Product[];
+  showQuickAdd?: boolean;
   onQuickAdd: (prod: Product) => void;
   onUpdateQty: (cartItemId: string, nextQty: number) => void;
   onUpdateQtyDirect: (cartItemId: string, raw: string) => void;
@@ -16,6 +17,7 @@ interface PosInvoiceTableProps {
 export const PosInvoiceTable: React.FC<PosInvoiceTableProps> = ({
   cart,
   catalog,
+  showQuickAdd = true,
   onQuickAdd,
   onUpdateQty,
   onUpdateQtyDirect,
@@ -39,9 +41,9 @@ export const PosInvoiceTable: React.FC<PosInvoiceTableProps> = ({
         <tbody className="divide-y divide-zinc-100 bg-white">
           {cart.length === 0 ? (
             <tr>
-              <td colSpan={7} className="py-16 text-center">
-                <div className="mx-auto mb-3 h-11 w-11 rounded-xl bg-zinc-100 text-zinc-500 flex items-center justify-center">
-                  <ShoppingBag size={20} />
+              <td colSpan={7} className="py-7 text-center">
+                <div className="mx-auto mb-2.5 h-10 w-10 rounded-xl bg-zinc-100 text-zinc-500 flex items-center justify-center">
+                  <ShoppingBag size={18} />
                 </div>
                 <div className="text-sm font-medium text-zinc-900">Register Ready</div>
                 <p className="text-xs text-zinc-400 mt-1 max-w-xs mx-auto">
@@ -137,7 +139,7 @@ export const PosInvoiceTable: React.FC<PosInvoiceTableProps> = ({
       </table>
     </div>
 
-    {catalog.length > 0 && (
+    {showQuickAdd && catalog.length > 0 && (
       <div className="border-t border-zinc-200 bg-zinc-50/70 px-3 py-2 shrink-0 flex items-center justify-between gap-3">
         <div className="flex items-center gap-1.5 overflow-x-auto min-w-0 py-0.5">
           <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 shrink-0 mr-1">Quick Add</span>

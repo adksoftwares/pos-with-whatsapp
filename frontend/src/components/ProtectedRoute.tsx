@@ -22,7 +22,7 @@ export const PublicOnlyRoute = () => {
   if (isLoading) return null;
 
   if (user) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to="/pos" replace />;
   }
 
   return <Outlet />;

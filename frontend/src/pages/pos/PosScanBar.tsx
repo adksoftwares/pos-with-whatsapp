@@ -88,6 +88,7 @@ export const PosScanBar: React.FC<PosScanBarProps> = ({
     <div className="flex items-center bg-zinc-100 p-0.5 rounded-lg border border-zinc-200/80 shrink-0">
       <button
         type="button"
+        title="Ledger View"
         onClick={() => onToggleViewMode('LEDGER')}
         className={`h-8 px-2.5 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
           viewMode === 'LEDGER' ? 'bg-white text-zinc-950 shadow-2xs' : 'text-zinc-500 hover:text-zinc-900'
@@ -98,6 +99,7 @@ export const PosScanBar: React.FC<PosScanBarProps> = ({
       </button>
       <button
         type="button"
+        title="Catalog Grid"
         onClick={() => onToggleViewMode('SPLIT')}
         className={`h-8 px-2.5 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
           viewMode === 'SPLIT' ? 'bg-white text-zinc-950 shadow-2xs' : 'text-zinc-500 hover:text-zinc-900'

@@ -14,14 +14,18 @@ import toast from 'react-hot-toast';
 import { getLanguage, setLanguage, supportedLanguages, type Language } from '../utils/i18n';
 
 interface StaffMember {
-  id: string;
+  membershipId?: string;
+  id?: string;
+  userId?: string;
   role: string;
-  user: {
+  name?: string;
+  email?: string;
+  status?: string;
+  user?: {
     id: string;
     name: string;
     email: string;
     phone?: string;
-    isActive: boolean;
   };
 }
 
@@ -266,10 +270,10 @@ export const Settings = () => {
         <CardContent className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="space-y-2">
             {staff.map((m) => (
-              <div key={m.id} className="flex items-center justify-between p-3 rounded-lg border border-zinc-200 bg-zinc-50">
+              <div key={m.membershipId || m.id || m.userId || m.email} className="flex items-center justify-between p-3 rounded-lg border border-zinc-200 bg-zinc-50">
                 <div>
-                  <div className="text-sm font-medium text-zinc-900">{m.user.name}</div>
-                  <div className="text-xs text-zinc-500">{m.user.email}</div>
+                  <div className="text-sm font-medium text-zinc-900">{m.name ?? m.user?.name ?? 'Staff'}</div>
+                  <div className="text-xs text-zinc-500">{m.email ?? m.user?.email ?? ''}</div>
                 </div>
                 <Badge variant={m.role === 'OWNER' ? 'default' : m.role === 'MANAGER' ? 'info' : 'neutral'}>
                   {m.role}

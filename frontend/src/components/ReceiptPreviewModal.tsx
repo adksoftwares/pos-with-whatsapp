@@ -46,8 +46,8 @@ export function ReceiptPreviewModal({ isOpen, onClose, orderId }: ReceiptPreview
       if (data) {
         setRawReceipt(data);
         setStoreInfo({
-          shopName: data.business?.name || 'ADK Supermarket & Retail',
-          shopAddress: data.business?.address || '142 Main Street, Batticaloa',
+          shopName: data.business?.name || 'KadePOS Supermarket',
+          shopAddress: [data.business?.address, data.business?.city].filter(Boolean).join(', '),
           shopPhone: data.business?.phone || '',
           cashierName: data.cashier?.name || 'Cashier',
           customerName: data.customer?.name || null,
