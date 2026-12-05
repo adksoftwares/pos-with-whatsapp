@@ -444,34 +444,232 @@ printersRouter.delete(
 export const subscriptionRouter = Router();
 subscriptionRouter.use(authenticate);
 
+const DEFAULT_PLANS = [
+  {
+    code: 'FREE',
+    name: 'Free Starter',
+    description: 'Core supermarket POS counter, weighted items, thermal printing & WhatsApp receipts for small shops.',
+    price: 0,
+    currency: 'LKR',
+    billingDays: null,
+    productLimit: 250,
+  },
+  {
+    code: 'BASIC',
+    name: 'Retail Basic',
+    description: 'For growing mini-marts needing up to 1,500 SKUs, expiry alerts, loyalty points & 3 staff accounts.',
+    price: 1950,
+    currency: 'LKR',
+    billingDays: 30,
+    productLimit: 1500,
+  },
+  {
+    code: 'PRO',
+    name: 'Supermarket Pro',
+    description: 'Full supermarket operations with up to 10,000 SKUs, supplier GRN purchases, profit analytics & 15 staff.',
+    price: 3900,
+    currency: 'LKR',
+    billingDays: 30,
+    productLimit: 10000,
+  },
+  {
+    code: 'ENTERPRISE',
+    name: 'Enterprise Chain',
+    description: 'High-volume supermarkets with 100,000 SKUs, unlimited cashiers, shift audits & priority cloud SLA.',
+    price: 8500,
+    currency: 'LKR',
+    billingDays: 30,
+    productLimit: 100000,
+  },
+];
+
+let plansEnsured = false;
+async function ensurePlansSeeded() {
+  if (plansEnsured) return;
+  for (const plan of DEFAULT_PLANS) {
+    await prisma.plan.upsert({
+      where: { code: plan.code },
+      update: {
+        name: plan.name,
+        description: plan.description,
+        price: plan.price,
+        currency: plan.currency,
+        billingDays: plan.billingDays,
+        productLimit: plan.productLimit,
+        isActive: true,
+      },
+      create: {
+        code: plan.code,
+        name: plan.name,
+        description: plan.description,
+        price: plan.price,
+        currency: plan.currency,
+        billingDays: plan.billingDays,
+        productLimit: plan.productLimit,
+        isActive: true,
+      },
+    });
+  }
+  plansEnsured = true;
+}
+
+async function buildSubscriptionSummary(businessId: string) {
+  await ensurePlansSeeded();
+  const [sub, productCount, freePlan] = await Promise.all([
+    prisma.subscription.findFirst({ where: { businessId }, include: { plan: true }, orderBy: { createdAt: 'desc' } }),
+    prisma.product.count({ where: { businessId, status: 'ACTIVE' } }),
+    prisma.plan.findUnique({ where: { code: 'FREE' } }),
+  ]);
+
+  const fallbackFree = freePlan || {
+    code: 'FREE',
+    name: 'Free Starter',
+    description: 'Core supermarket POS billing',
+    productLimit: 250,
+    price: 0,
+    currency: 'LKR',
+    billingDays: null,
+  };
+
+  const isExpired = Boolean(sub?.expiresAt && new Date() >= sub.expiresAt && sub.plan.code !== 'FREE');
+  const activePlan = isExpired ? fallbackFree : sub?.plan || fallbackFree;
+  const isFree = activePlan.code === 'FREE';
+
+  return {
+    planCode: activePlan.code,
+    planName: activePlan.name,
+    description: activePlan.description,
+    status: isExpired ? 'EXPIRED' : sub?.status || 'ACTIVE',
+    productLimit: activePlan.productLimit,
+    productCount,
+    remaining: Math.max(0, activePlan.productLimit - productCount),
+    startsAt: sub?.startsAt || null,
+    expiresAt: sub?.expiresAt || null,
+    isExpired,
+    isPro: !isFree && !isExpired,
+    isFree,
+    price: Number(activePlan.price),
+    currency: activePlan.currency,
+    billingDays: activePlan.billingDays,
+  };
+}
+
 subscriptionRouter.get(
   '/',
   requireBusiness(),
   asyncHandler(async (req, res) => {
-    const businessId = req.businessMembership.businessId;
-    const [sub, productCount, freePlan] = await Promise.all([
-      prisma.subscription.findFirst({ where: { businessId }, include: { plan: true }, orderBy: { createdAt: 'desc' } }),
-      prisma.product.count({ where: { businessId, status: 'ACTIVE' } }),
-      prisma.plan.findUnique({ where: { code: 'FREE' } }),
-    ]);
+    const summary = await buildSubscriptionSummary(req.businessMembership.businessId);
+    return ok(res, summary);
+  })
+);
 
-    const plan = sub?.plan || freePlan || { code: 'FREE', name: 'Starter Free', productLimit: 250, price: 0, currency: 'LKR', billingDays: null };
-    return ok(res, {
-      planCode: plan.code,
-      planName: plan.name,
-      status: sub?.status || 'ACTIVE',
-      productLimit: plan.productLimit,
-      productCount,
-      remaining: Math.max(0, plan.productLimit - productCount),
-      startsAt: sub?.startsAt || null,
-      expiresAt: sub?.expiresAt || null,
-      isExpired: false,
-      isPro: plan.code === 'PRO',
-      isFree: plan.code !== 'PRO',
-      price: Number(plan.price),
-      currency: plan.currency,
-      billingDays: plan.billingDays,
+subscriptionRouter.get(
+  '/plans',
+  asyncHandler(async (_req, res) => {
+    await ensurePlansSeeded();
+    const plans = await prisma.plan.findMany({
+      where: { isActive: true },
+      orderBy: { price: 'asc' },
     });
+    return ok(
+      res,
+      plans.map((p) => ({
+        id: p.id,
+        code: p.code,
+        name: p.name,
+        description: p.description,
+        price: Number(p.price),
+        currency: p.currency,
+        billingDays: p.billingDays,
+        productLimit: p.productLimit,
+      }))
+    );
+  })
+);
+
+subscriptionRouter.get(
+  '/history',
+  requireBusiness(),
+  asyncHandler(async (req, res) => {
+    const events = await prisma.subscriptionEvent.findMany({
+      where: { businessId: req.businessMembership.businessId },
+      include: { performedBy: { select: { name: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 20,
+    });
+    return ok(res, events);
+  })
+);
+
+subscriptionRouter.post(
+  '/change-plan',
+  requireBusiness(['OWNER', 'ADMIN']),
+  asyncHandler(async (req, res) => {
+    const businessId = req.businessMembership.businessId;
+    const { planCode } = z.object({ planCode: z.string().min(2).max(32) }).parse(req.body);
+
+    const targetPlan = await prisma.plan.findUnique({ where: { code: planCode.toUpperCase() } });
+    if (!targetPlan || !targetPlan.isActive) {
+      throw ApiError.notFound('Selected subscription plan does not exist');
+    }
+
+    const activeProducts = await prisma.product.count({ where: { businessId, status: 'ACTIVE' } });
+    if (activeProducts > targetPlan.productLimit) {
+      throw ApiError.badRequest(
+        `Cannot switch to ${targetPlan.name} (${targetPlan.productLimit} SKUs max) while you have ${activeProducts} active products.`
+      );
+    }
+
+    const now = new Date();
+    const expiresAt = targetPlan.billingDays
+      ? new Date(now.getTime() + targetPlan.billingDays * 86400_000)
+      : null;
+
+    await prisma.$transaction(async (tx) => {
+      const existing = await tx.subscription.findFirst({
+        where: { businessId },
+        orderBy: { createdAt: 'desc' },
+      });
+
+      const subscriptionRecord = existing
+        ? await tx.subscription.update({
+            where: { id: existing.id },
+            data: {
+              planId: targetPlan.id,
+              status: 'ACTIVE',
+              startsAt: now,
+              expiresAt,
+              activatedAt: now,
+              activatedById: req.user.id,
+              cancelledAt: null,
+              cancellationReason: null,
+            },
+          })
+        : await tx.subscription.create({
+            data: {
+              businessId,
+              planId: targetPlan.id,
+              status: 'ACTIVE',
+              startsAt: now,
+              expiresAt,
+              activatedAt: now,
+              activatedById: req.user.id,
+            },
+          });
+
+      await tx.subscriptionEvent.create({
+        data: {
+          subscriptionId: subscriptionRecord.id,
+          businessId,
+          eventType: targetPlan.code === 'FREE' ? 'FREE_ASSIGNED' : 'PLAN_CHANGED',
+          performedById: req.user.id,
+          reason: `Switched to ${targetPlan.name} (${targetPlan.code})`,
+        },
+      });
+    }, { maxWait: 10000, timeout: 20000 });
+
+    const summary = await buildSubscriptionSummary(businessId);
+    return ok(res, summary, `Subscribed to ${targetPlan.name}`);
   })
 );
 

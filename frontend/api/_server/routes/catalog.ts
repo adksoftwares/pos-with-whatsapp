@@ -186,6 +186,17 @@ productsRouter.post(
     const businessId = req.businessMembership.businessId;
     const data = productSchema.parse(req.body);
 
+    const [activeCount, sub, freePlan] = await Promise.all([
+      prisma.product.count({ where: { businessId, status: 'ACTIVE' } }),
+      prisma.subscription.findFirst({ where: { businessId }, include: { plan: true }, orderBy: { createdAt: 'desc' } }),
+      prisma.plan.findUnique({ where: { code: 'FREE' } }),
+    ]);
+    const isExpired = Boolean(sub?.expiresAt && new Date() >= sub.expiresAt && sub.plan.code !== 'FREE');
+    const activeLimit = (isExpired ? freePlan?.productLimit : sub?.plan?.productLimit) ?? freePlan?.productLimit ?? 250;
+    if (activeCount >= activeLimit) {
+      throw ApiError.forbidden(`Plan SKU limit reached (${activeLimit}). Upgrade your subscription to add more products.`);
+    }
+
     const createdProd = await prisma.$transaction(async (tx) => {
       const p = await tx.product.create({
         data: {

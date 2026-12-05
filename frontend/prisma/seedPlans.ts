@@ -6,48 +6,72 @@ dotenv.config({ path: '.env.local' });
 
 const prisma = new PrismaClient();
 
+const PLANS = [
+  {
+    code: 'FREE',
+    name: 'Free Starter',
+    description: 'Core supermarket POS counter, weighted items, thermal printing & WhatsApp receipts for small shops.',
+    price: 0,
+    currency: 'LKR',
+    billingDays: null,
+    productLimit: 250,
+  },
+  {
+    code: 'BASIC',
+    name: 'Retail Basic',
+    description: 'For growing mini-marts needing up to 1,500 SKUs, expiry alerts, loyalty points & 3 staff accounts.',
+    price: 1950,
+    currency: 'LKR',
+    billingDays: 30,
+    productLimit: 1500,
+  },
+  {
+    code: 'PRO',
+    name: 'Supermarket Pro',
+    description: 'Full supermarket operations with up to 10,000 SKUs, supplier GRN purchases, profit analytics & 15 staff.',
+    price: 3900,
+    currency: 'LKR',
+    billingDays: 30,
+    productLimit: 10000,
+  },
+  {
+    code: 'ENTERPRISE',
+    name: 'Enterprise Chain',
+    description: 'High-volume supermarkets with 100,000 SKUs, unlimited cashiers, shift audits & priority cloud SLA.',
+    price: 8500,
+    currency: 'LKR',
+    billingDays: 30,
+    productLimit: 100000,
+  },
+];
+
 async function main() {
-  await prisma.plan.upsert({
-    where: { code: 'FREE' },
-    update: {
-      name: 'Starter Free',
-      description: 'Core supermarket POS billing, up to 250 active SKUs & WhatsApp receipts.',
-      productLimit: 250,
-      price: 0,
-    },
-    create: {
-      code: 'FREE',
-      name: 'Starter Free',
-      description: 'Core supermarket POS billing, up to 250 active SKUs & WhatsApp receipts.',
-      price: 0,
-      currency: 'LKR',
-      billingDays: null,
-      productLimit: 250,
-      isActive: true,
-    },
-  });
+  for (const plan of PLANS) {
+    await prisma.plan.upsert({
+      where: { code: plan.code },
+      update: {
+        name: plan.name,
+        description: plan.description,
+        price: plan.price,
+        currency: plan.currency,
+        billingDays: plan.billingDays,
+        productLimit: plan.productLimit,
+        isActive: true,
+      },
+      create: {
+        code: plan.code,
+        name: plan.name,
+        description: plan.description,
+        price: plan.price,
+        currency: plan.currency,
+        billingDays: plan.billingDays,
+        productLimit: plan.productLimit,
+        isActive: true,
+      },
+    });
+  }
 
-  await prisma.plan.upsert({
-    where: { code: 'PRO' },
-    update: {
-      name: 'Retail Pro',
-      description: 'Up to 10,000 SKUs, multi-staff permissions, expiry alerts & full analytics.',
-      productLimit: 10000,
-      price: 3500,
-    },
-    create: {
-      code: 'PRO',
-      name: 'Retail Pro',
-      description: 'Up to 10,000 SKUs, multi-staff permissions, expiry alerts & full analytics.',
-      price: 3500,
-      currency: 'LKR',
-      billingDays: 30,
-      productLimit: 10000,
-      isActive: true,
-    },
-  });
-
-  console.log('Subscription plans seeded to Neon PostgreSQL.');
+  console.log('4 subscription plans (FREE, BASIC, PRO, ENTERPRISE) seeded to Neon PostgreSQL.');
 }
 
 main()

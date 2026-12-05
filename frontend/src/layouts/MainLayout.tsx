@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import {
   Menu, X, LayoutDashboard, ShoppingCart, Package, Users, BarChart3, Settings,
-  LogOut, Clock, Truck, Wallet, PanelLeftClose, PanelLeftOpen, Store
+  LogOut, Clock, Truck, Wallet, PanelLeftClose, PanelLeftOpen, Store, Crown
 } from 'lucide-react';
 import { cn } from '../utils/cn';
 import { useAuth } from '../state/AuthContext';
@@ -25,6 +25,7 @@ const navItems: NavItem[] = [
   { to: '/purchases', label: 'Purchases & Stock', icon: Truck, roles: ['OWNER', 'ADMIN', 'MANAGER'] },
   { to: '/shifts', label: 'Cashier Shifts', icon: Clock },
   { to: '/expenses', label: 'Expenses', icon: Wallet, roles: ['OWNER', 'ADMIN', 'MANAGER'] },
+  { to: '/settings/subscription', label: 'Plans & Billing', icon: Crown, roles: ['OWNER', 'ADMIN'] },
   { to: '/settings', label: 'Settings', icon: Settings, roles: ['OWNER', 'ADMIN'] },
 ];
 

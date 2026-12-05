@@ -31,11 +31,11 @@ const SubscriptionContext = createContext<SubscriptionContextType | undefined>(u
 
 const DEFAULT_FREE: SubscriptionInfo = {
   planCode: 'FREE',
-  planName: 'Free Plan',
+  planName: 'Free Starter',
   status: 'ACTIVE',
-  productLimit: 10,
+  productLimit: 250,
   productCount: 0,
-  remaining: 10,
+  remaining: 250,
   startsAt: null,
   expiresAt: null,
   isExpired: false,

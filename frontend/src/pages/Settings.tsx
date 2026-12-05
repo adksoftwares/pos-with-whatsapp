@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { UserPlus, Users } from 'lucide-react';
+import { UserPlus, Users, Crown } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card';
 import { Input } from '../components/ui/Input';
 import { Select } from '../components/ui/Select';
@@ -158,7 +158,15 @@ export const Settings = () => {
 
   return (
     <div className="space-y-5 pb-10">
-      <PageHeader title="Store Settings" subtitle="Configure store profile, receipts, WhatsApp & staff access" />
+      <PageHeader
+        title="Store Settings"
+        subtitle="Configure store profile, receipts, WhatsApp & staff access"
+        actions={
+          <Button variant="secondary" size="sm" onClick={() => navigate('/settings/subscription')}>
+            <Crown size={14} /> Plans & Billing
+          </Button>
+        }
+      />
 
       <form onSubmit={handleSave} className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <Card>
