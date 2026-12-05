@@ -5,26 +5,27 @@ import { Button } from '../../components/ui/Button';
 import { useAuth } from '../../state/AuthContext';
 import { apiClient } from '../../api/client';
 import toast from 'react-hot-toast';
-import { Eye, EyeOff, ArrowRight, Store } from 'lucide-react';
+import { Eye, EyeOff, ArrowRight, Store, CheckCircle2 } from 'lucide-react';
 
 export const Login = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { login } = useAuth();
 
-  const [email, setEmail] = useState('');
+  const routeState = (location.state as any) || {};
+  const [email, setEmail] = useState<string>(routeState.registeredEmail || '');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
-  const from = (location.state as any)?.from?.pathname || '/pos';
+  const from = routeState?.from?.pathname || '/pos';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
     try {
       const response = await apiClient.post('/auth/login', {
-        email: email.trim(),
+        email: email.trim().toLowerCase(),
         password,
       });
       const { token, user } = response.data;
@@ -54,24 +55,34 @@ export const Login = () => {
         </div>
 
         <form onSubmit={handleSubmit} className="bg-white rounded-xl border border-zinc-200 p-6 shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-4">
+          {routeState.justRegistered && (
+            <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+              <CheckCircle2 size={15} className="shrink-0 mt-0.5 text-emerald-600" />
+              <span>Account created in cloud database. Enter your password to sign in.</span>
+            </div>
+          )}
+
           <Input
             label="Email"
             type="email"
+            autoComplete="email"
             placeholder="you@store.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
-            autoFocus
+            autoFocus={!routeState.registeredEmail}
           />
 
           <div className="relative">
             <Input
               label="Password"
               type={showPassword ? 'text' : 'password'}
+              autoComplete="current-password"
               placeholder="••••••••"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
+              autoFocus={!!routeState.registeredEmail}
             />
             <button
               type="button"

@@ -10,13 +10,14 @@ export async function seedStarterSupermarketCatalog(businessId: string, userId: 
     { name: 'Household', description: 'Cleaning & daily care' },
   ];
 
-  const catMap = new Map<string, string>();
-  for (const c of categoriesData) {
-    const created = await prisma.category.create({
-      data: { businessId, name: c.name, description: c.description },
-    });
-    catMap.set(c.name, created.id);
-  }
+  const createdCats = await Promise.all(
+    categoriesData.map((c) =>
+      prisma.category.create({
+        data: { businessId, name: c.name, description: c.description },
+      })
+    )
+  );
+  const catMap = new Map<string, string>(createdCats.map((c) => [c.name, c.id]));
 
   const daysFromNow = (d: number) => new Date(Date.now() + d * 86400_000);
 
@@ -33,35 +34,38 @@ export async function seedStarterSupermarketCatalog(businessId: string, userId: 
     { name: 'Kotmale Fresh Milk 1L', sku: 'KOT-1000', barcode: '4791010010107', category: 'Dairy & Chilled', company: 'Kotmale', unit: 'Carton', sellingPrice: 520, costPrice: 430, stockQuantity: 4, lowStockThreshold: 10, expiryDate: daysFromNow(10) },
   ];
 
-  for (const p of products) {
-    const prod = await prisma.product.create({
-      data: {
-        businessId,
-        categoryId: catMap.get(p.category) || null,
-        name: p.name,
-        sku: p.sku,
-        barcode: p.barcode,
-        company: p.company,
-        unit: p.unit,
-        sellingPrice: p.sellingPrice,
-        costPrice: p.costPrice,
-        stockQuantity: p.stockQuantity,
-        lowStockThreshold: p.lowStockThreshold,
-        expiryDate: p.expiryDate,
-        status: 'ACTIVE',
-      },
-    });
-    await prisma.inventoryTransaction.create({
-      data: {
-        businessId,
-        productId: prod.id,
-        type: 'OPENING',
-        quantity: p.stockQuantity,
-        referenceType: 'ONBOARDING',
-        referenceId: prod.id,
-        note: 'Starter catalog opening stock',
-        createdById: userId,
-      },
-    });
-  }
+  const createdProducts = await Promise.all(
+    products.map((p) =>
+      prisma.product.create({
+        data: {
+          businessId,
+          categoryId: catMap.get(p.category) || null,
+          name: p.name,
+          sku: p.sku,
+          barcode: p.barcode,
+          company: p.company,
+          unit: p.unit,
+          sellingPrice: p.sellingPrice,
+          costPrice: p.costPrice,
+          stockQuantity: p.stockQuantity,
+          lowStockThreshold: p.lowStockThreshold,
+          expiryDate: p.expiryDate,
+          status: 'ACTIVE',
+        },
+      })
+    )
+  );
+
+  await prisma.inventoryTransaction.createMany({
+    data: createdProducts.map((prod) => ({
+      businessId,
+      productId: prod.id,
+      type: 'OPENING',
+      quantity: prod.stockQuantity,
+      referenceType: 'ONBOARDING',
+      referenceId: prod.id,
+      note: 'Starter catalog opening stock',
+      createdById: userId,
+    })),
+  });
 }

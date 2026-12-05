@@ -350,12 +350,23 @@ settingsRouter.post(
       .parse(req.body);
 
     const normalizedEmail = body.email.toLowerCase().trim();
+    const passwordHash = await bcrypt.hash(body.password, 10);
     let user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
 
     if (!user) {
-      const passwordHash = await bcrypt.hash(body.password, 10);
       user = await prisma.user.create({
         data: { name: body.name.trim(), email: normalizedEmail, passwordHash, status: 'ACTIVE' },
+      });
+    } else {
+      const existingMember = await prisma.businessMembership.findUnique({
+        where: { userId_businessId: { userId: user.id, businessId } },
+      });
+      if (!existingMember) {
+        throw ApiError.conflict('This email is already registered to another store account.');
+      }
+      user = await prisma.user.update({
+        where: { id: user.id },
+        data: { name: body.name.trim(), passwordHash, status: 'ACTIVE' },
       });
     }
 

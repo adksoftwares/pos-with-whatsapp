@@ -80,7 +80,7 @@ router.post(
       }
 
       return { user: createdUser, business: createdBiz };
-    });
+    }, { maxWait: 10000, timeout: 20000 });
 
     if (data.seedStarterCatalog) {
       await seedStarterSupermarketCatalog(business.id, user.id);
