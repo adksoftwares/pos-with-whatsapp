@@ -9,11 +9,12 @@ import { EmptyState } from '../../components/ui/EmptyState';
 import { LoadingState } from '../../components/ui/LoadingState';
 import { formatLKR } from '../../utils/currency';
 import { apiClient } from '../../api/client';
-import { Plus, Search, Edit, Power, PowerOff, Package, ArrowLeftRight, TrendingUp, AlertTriangle, Clock, Tags } from 'lucide-react';
+import { Plus, Search, Edit, Power, PowerOff, Package, ArrowLeftRight, TrendingUp, AlertTriangle, Clock, Tags, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { ProductFormModal } from './ProductFormModal';
-import { Modal } from '../../components/ui/Modal';
+import { ConfirmDialog, Modal } from '../../components/ui/Modal';
 import { useSubscription } from '../../state/SubscriptionContext';
+import { db } from '../../db/offlineDb';
 
 export const ProductList = () => {
   const [products, setProducts] = useState<any[]>([]);
@@ -35,6 +36,8 @@ export const ProductList = () => {
   const [isCatOpen, setIsCatOpen] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [categories, setCategories] = useState<any[]>([]);
+  const [productToDelete, setProductToDelete] = useState<any | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
   const { refresh: refreshSub } = useSubscription();
   const isFirstMount = useRef(true);
 
@@ -135,6 +138,34 @@ export const ProductList = () => {
     }
   };
 
+  const handleDeleteCategory = async (categoryId: string) => {
+    try {
+      await apiClient.delete(`/categories/${categoryId}`);
+      setCategories((prev) => prev.filter((c) => c.id !== categoryId));
+      toast.success('Category deleted');
+      fetchProducts();
+    } catch (err: any) {
+      toast.error(err.message || 'Could not delete category');
+    }
+  };
+
+  const handleDeleteProduct = async () => {
+    if (!productToDelete) return;
+    setIsDeleting(true);
+    try {
+      await apiClient.delete(`/products/${productToDelete.id}`);
+      await db.products.delete(productToDelete.id).catch(() => {});
+      toast.success(`${productToDelete.name} deleted`);
+      setProductToDelete(null);
+      fetchProducts();
+      refreshSub();
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to delete product');
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
   const isExpiringSoon = (expiryDate?: string) => {
     if (!expiryDate) return false;
     const diff = new Date(expiryDate).getTime() - Date.now();
@@ -151,6 +182,17 @@ export const ProductList = () => {
           fetchProducts();
           refreshSub();
         }}
+      />
+
+      <ConfirmDialog
+        isOpen={!!productToDelete}
+        onClose={() => !isDeleting && setProductToDelete(null)}
+        onConfirm={handleDeleteProduct}
+        title="Delete Product"
+        description={`Permanently delete "${productToDelete?.name || ''}" from your catalog? Past sales receipts will remain intact.`}
+        confirmText="Delete Product"
+        isDanger
+        isLoading={isDeleting}
       />
 
       <Modal isOpen={isCatOpen} onClose={() => setIsCatOpen(false)} title="Product Categories" maxWidth="sm">
@@ -171,6 +213,15 @@ export const ProductList = () => {
               categories.map((c: any) => (
                 <div key={c.id} className="flex items-center justify-between px-3 py-2 rounded-lg border border-zinc-200 bg-zinc-50 text-sm text-zinc-800">
                   <span className="font-medium">{c.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteCategory(c.id)}
+                    className="text-zinc-400 hover:text-rose-600 p-1 rounded cursor-pointer transition-colors"
+                    title={`Delete ${c.name}`}
+                    aria-label={`Delete ${c.name}`}
+                  >
+                    <Trash2 size={14} />
+                  </button>
                 </div>
               ))
             )}
@@ -325,6 +376,16 @@ export const ProductList = () => {
                         </Button>
                         <Button variant="ghost" size="xs" title="Toggle Active" onClick={() => toggleStatus(p.id, p.status)}>
                           {p.status === 'ACTIVE' ? <PowerOff size={14} className="text-amber-600" /> : <Power size={14} className="text-emerald-600" />}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          title="Delete Product"
+                          aria-label={`Delete ${p.name}`}
+                          onClick={() => setProductToDelete(p)}
+                          className="text-rose-600 hover:bg-rose-50 hover:text-rose-700"
+                        >
+                          <Trash2 size={14} />
                         </Button>
                       </div>
                     </TableCell>

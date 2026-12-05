@@ -309,4 +309,27 @@ productsRouter.post(
   })
 );
 
+productsRouter.delete(
+  '/:id',
+  asyncHandler(async (req, res) => {
+    const businessId = req.businessMembership.businessId;
+    const productId = paramStr(req.params.id);
+
+    await prisma.$transaction(async (tx) => {
+      const existing = await tx.product.findFirst({ where: { id: productId, businessId } });
+      if (!existing) throw ApiError.notFound('Product not found');
+
+      // Preserve past invoice line snapshots while removing the catalog product FK
+      await tx.orderItem.updateMany({
+        where: { productId: existing.id },
+        data: { productId: null },
+      });
+
+      await tx.product.delete({ where: { id: existing.id } });
+    });
+
+    return ok(res, { id: productId }, 'Product deleted');
+  })
+);
+
 export { categoriesRouter, productsRouter };
