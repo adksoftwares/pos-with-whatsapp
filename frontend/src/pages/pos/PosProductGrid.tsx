@@ -5,10 +5,11 @@ import { formatLKR } from '../../utils/currency';
 interface PosProductGridProps {
   products: Product[];
   categories: Category[];
+  isLoading?: boolean;
   onSelectProduct: (prod: Product) => void;
 }
 
-export const PosProductGrid: React.FC<PosProductGridProps> = ({ products, categories, onSelectProduct }) => {
+export const PosProductGrid: React.FC<PosProductGridProps> = ({ products, categories, isLoading = false, onSelectProduct }) => {
   const [selectedCat, setSelectedCat] = useState<string>('ALL');
 
   const filtered =
@@ -43,7 +44,11 @@ export const PosProductGrid: React.FC<PosProductGridProps> = ({ products, catego
       </div>
 
       <div className="flex-1 overflow-y-auto p-2.5 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 content-start">
-        {filtered.map((prod) => {
+        {isLoading && products.length === 0 ? (
+          <div className="col-span-full py-8 text-center text-xs text-zinc-400 font-medium">
+            Loading products from cloud...
+          </div>
+        ) : filtered.map((prod) => {
           const outOfStock = Number(prod.stockQuantity) <= 0;
           return (
             <button

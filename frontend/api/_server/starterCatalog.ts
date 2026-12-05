@@ -2,21 +2,16 @@ import { prisma } from './prisma';
 
 export async function seedStarterSupermarketCatalog(businessId: string, userId: string) {
   const categoriesData = [
-    { name: 'Beverages', description: 'Soft drinks, tea & coffee' },
-    { name: 'Dairy & Chilled', description: 'Milk powder, fresh milk & butter' },
-    { name: 'Snacks & Bakery', description: 'Biscuits, noodles & snacks' },
-    { name: 'Fresh Produce', description: 'Vegetables & fruits (kg)' },
-    { name: 'Staples & Grains', description: 'Rice, dhal & flour (kg)' },
-    { name: 'Household', description: 'Cleaning & daily care' },
+    { businessId, name: 'Beverages', description: 'Soft drinks, tea & coffee' },
+    { businessId, name: 'Dairy & Chilled', description: 'Milk powder, fresh milk & butter' },
+    { businessId, name: 'Snacks & Bakery', description: 'Biscuits, noodles & snacks' },
+    { businessId, name: 'Fresh Produce', description: 'Vegetables & fruits (kg)' },
+    { businessId, name: 'Staples & Grains', description: 'Rice, dhal & flour (kg)' },
+    { businessId, name: 'Household', description: 'Cleaning & daily care' },
   ];
 
-  const createdCats = await Promise.all(
-    categoriesData.map((c) =>
-      prisma.category.create({
-        data: { businessId, name: c.name, description: c.description },
-      })
-    )
-  );
+  await prisma.category.createMany({ data: categoriesData });
+  const createdCats = await prisma.category.findMany({ where: { businessId } });
   const catMap = new Map<string, string>(createdCats.map((c) => [c.name, c.id]));
 
   const daysFromNow = (d: number) => new Date(Date.now() + d * 86400_000);
@@ -34,27 +29,28 @@ export async function seedStarterSupermarketCatalog(businessId: string, userId: 
     { name: 'Kotmale Fresh Milk 1L', sku: 'KOT-1000', barcode: '4791010010107', category: 'Dairy & Chilled', company: 'Kotmale', unit: 'Carton', sellingPrice: 520, costPrice: 430, stockQuantity: 4, lowStockThreshold: 10, expiryDate: daysFromNow(10) },
   ];
 
-  const createdProducts = await Promise.all(
-    products.map((p) =>
-      prisma.product.create({
-        data: {
-          businessId,
-          categoryId: catMap.get(p.category) || null,
-          name: p.name,
-          sku: p.sku,
-          barcode: p.barcode,
-          company: p.company,
-          unit: p.unit,
-          sellingPrice: p.sellingPrice,
-          costPrice: p.costPrice,
-          stockQuantity: p.stockQuantity,
-          lowStockThreshold: p.lowStockThreshold,
-          expiryDate: p.expiryDate,
-          status: 'ACTIVE',
-        },
-      })
-    )
-  );
+  await prisma.product.createMany({
+    data: products.map((p) => ({
+      businessId,
+      categoryId: catMap.get(p.category) || null,
+      name: p.name,
+      sku: p.sku,
+      barcode: p.barcode,
+      company: p.company,
+      unit: p.unit,
+      sellingPrice: p.sellingPrice,
+      costPrice: p.costPrice,
+      stockQuantity: p.stockQuantity,
+      lowStockThreshold: p.lowStockThreshold,
+      expiryDate: p.expiryDate,
+      status: 'ACTIVE',
+    })),
+  });
+
+  const createdProducts = await prisma.product.findMany({
+    where: { businessId },
+    select: { id: true, stockQuantity: true },
+  });
 
   await prisma.inventoryTransaction.createMany({
     data: createdProducts.map((prod) => ({

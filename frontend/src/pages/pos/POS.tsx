@@ -53,6 +53,7 @@ export const POS = () => {
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const [catalog, setCatalog] = useState<Product[]>([]);
+  const [isCatalogLoading, setIsCatalogLoading] = useState(true);
   const [categories, setCategories] = useState<Category[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
@@ -75,6 +76,7 @@ export const POS = () => {
 
   useEffect(() => {
     const loadCatalog = async () => {
+      setIsCatalogLoading(true);
       try {
         const [pRes, cRes, custRes] = await Promise.all([
           apiClient.get('/products', { params: { limit: 150, status: 'ACTIVE' } }),
@@ -100,6 +102,8 @@ export const POS = () => {
           const offlineProds = await db.products.where('businessId').equals(activeBusiness.id).toArray().catch(() => []);
           setCatalog(offlineProds as any);
         }
+      } finally {
+        setIsCatalogLoading(false);
       }
     };
     loadCatalog();
@@ -503,6 +507,7 @@ export const POS = () => {
             <PosProductGrid
               products={catalog}
               categories={categories}
+              isLoading={isCatalogLoading}
               onSelectProduct={(prod) => (prod.unit?.toLowerCase() === 'kg' ? openQuantityDialog(prod) : addToCart(prod, 1))}
             />
           )}
