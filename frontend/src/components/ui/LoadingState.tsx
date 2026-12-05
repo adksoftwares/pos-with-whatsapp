@@ -10,7 +10,7 @@ export const LoadingState = ({ text = 'Loading data...' }: { text?: string }) =>
 export const LoadingOverlay = () => (
   <div className="fixed inset-0 bg-zinc-50/90 backdrop-blur-xs flex flex-col items-center justify-center z-50 gap-3">
     <div className="w-10 h-10 rounded-lg bg-zinc-900 text-white font-semibold flex items-center justify-center shadow-sm text-xs tracking-tight">
-      Kade
+      Swift
     </div>
     <Loader2 className="h-5 w-5 text-zinc-900 animate-spin" />
   </div>

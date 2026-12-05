@@ -50,7 +50,7 @@ export const Login = () => {
           <div className="w-11 h-11 bg-zinc-950 rounded-xl flex items-center justify-center text-white mx-auto shadow-xs">
             <Store size={20} />
           </div>
-          <h1 className="text-xl font-semibold text-zinc-950 tracking-[-0.02em]">Sign in to KadePOS</h1>
+          <h1 className="text-xl font-semibold text-zinc-950 tracking-[-0.02em]">Sign in to SwiftPOS</h1>
           <p className="text-zinc-500 text-xs">Supermarket billing, inventory & WhatsApp receipts</p>
         </div>
 

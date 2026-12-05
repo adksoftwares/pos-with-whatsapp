@@ -14,8 +14,8 @@ export default defineConfig({
       },
       includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'masked-icon.svg'],
       manifest: {
-        name: 'KadePOS - Supermarket & Retail POS',
-        short_name: 'KadePOS',
+        name: 'SwiftPOS - Supermarket & Retail POS',
+        short_name: 'SwiftPOS',
         description: 'Cloud Retail POS & WhatsApp Billing',
         theme_color: '#09090b',
         icons: [

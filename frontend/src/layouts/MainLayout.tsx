@@ -107,7 +107,7 @@ export const MainLayout = () => {
               <Store size={14} />
             </div>
             <span className="font-semibold text-sm text-zinc-950 tracking-[-0.01em] truncate max-w-[200px] sm:max-w-[280px]">
-              {activeBusiness?.name || 'KadePOS'}
+              {activeBusiness?.name || 'SwiftPOS'}
             </span>
           </div>
         </div>
